@@ -1,0 +1,18 @@
+node_modules/
+dist/
+dist-widgets/
+.env
+# Credentials for scripts/session-cookie-probe.mjs — filled in by hand, plain
+# text, and never committed. The template `probe.env.example` is tracked.
+scripts/probe.env
+*.log
+# Agent tooling scratch (Claude Code sessions, worktrees) — never part of the repo.
+.claude/
+# Operator deployment notes (server IPs, ad-hoc procedures) — kept beside the
+# repo for convenience, never in it: a stray `git add -A` must not publish them.
+serverupdate.txt
+/.idea/
+
+# local environment profiles (may hold credentials); the template stays tracked
+.env.*
+!.env.example

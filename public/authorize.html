@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Zugriff erlauben · {{REPOSITORY_NAME}}</title>
+  <meta name="description" content="Ein KI-Programm möchte über den MCP-Server mit deinem Konto bei {{REPOSITORY_NAME}} arbeiten. Das Passwort wird im Browser verschlüsselt und verlässt das Gerät nur als Chiffretext." />
+  <link rel="stylesheet" href="/auth.css" />
+</head>
+<body>
+<main>
+  <h1>Zugriff auf dein Konto bei {{REPOSITORY_NAME}} erlauben</h1>
+  <p class="lede">
+    Ein KI-Programm möchte über {{REPOSITORY_NAME}} mit deinen Rechten arbeiten.
+    Melde dich an, wenn du das erlauben willst.
+  </p>
+  <p class="lang-note" lang="en">English: an AI client is asking to use the MCP server of {{REPOSITORY_NAME}} with your account.</p>
+
+  <div class="card">
+    <h2 id="who-heading">Wer fragt</h2>
+    <!-- Both values are filled in by the script from data this server checked.
+         Never from the query string: the point of the screen is to say what was
+         recognised, not to repeat back what the caller wrote. -->
+    <!-- The destination comes FIRST and the name second, and that order is the
+         security argument of this card: registration is open (RFC 7591), so the
+         name is whatever the caller typed — "<repository name> offiziell" is
+         available to anyone. The destination is the part this server checked
+         against the registration, and it is the only value on screen that can
+         contradict the name. -->
+    <dl class="who" aria-labelledby="who-heading">
+      <dt>Dein Zugang wird hierhin gesendet</dt>
+      <!-- The id sits on the <strong>, not the <dd>: the script fills it with
+           textContent, which would otherwise replace the emphasis with plain
+           text the moment the real value arrives. -->
+      <dd class="mono"><strong id="redirect-origin">wird geprüft …</strong></dd>
+      <dt>Selbst angegebener Name des Programms</dt>
+      <dd id="client-name" dir="auto">wird geprüft …</dd>
+    </dl>
+    <p class="hint">
+      Den Namen wählt das Programm selbst — <strong>maßgeblich ist die Adresse oben</strong>.
+      Erlaube den Zugriff nur, wenn du sie erkennst.
+    </p>
+    <p class="hint">
+      Das Programm kann danach in deinem Namen suchen und — soweit dein Konto es
+      erlaubt — Inhalte bearbeiten. Du kannst den Zugang jederzeit auf
+      <a href="/auth-revoke.html">„Zugang sperren"</a> beenden.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2 id="form-heading">Anmelden</h2>
+    <!-- No native submit: the form is handled in JS so the password is
+         encrypted before anything leaves the page. The CSP forbids form-action
+         entirely, so a scripting failure cannot fall back to a plain POST. -->
+    <form id="authorize-form" novalidate aria-labelledby="form-heading">
+      <div class="field">
+        <label for="user">Benutzername</label>
+        <input id="user" name="user" type="text" autocomplete="username"
+               required aria-describedby="user-hint" />
+        <p class="hint" id="user-hint">Derselbe Name, mit dem du dich bei {{REPOSITORY_NAME}} anmeldest.</p>
+      </div>
+      <div class="field">
+        <label for="secret">Passwort</label>
+        <input id="secret" name="secret" type="password" autocomplete="current-password"
+               required aria-describedby="secret-hint" />
+        <p class="hint" id="secret-hint">
+          Wird <strong>in deinem Browser verschlüsselt</strong> und verlässt dieses Gerät nur als
+          unlesbarer Block. Wir speichern es nicht.
+        </p>
+      </div>
+      <div class="actions">
+        <button type="submit" id="submit" disabled>Anmelden und erlauben</button>
+        <button type="button" id="deny" class="secondary">Ablehnen</button>
+      </div>
+    </form>
+
+    <!-- The third exit. A client that has found our discovery documents wants a
+         token and cannot simply send none, so without this its only choices are
+         signing in or cancelling — and cancelling is not a connection. -->
+    <div class="actions" id="anonymous-actions">
+      <button type="button" id="anonymous" class="secondary" disabled>
+        Ohne eigenes Konto verbinden
+      </button>
+      <p class="hint" id="anonymous-hint">
+        Du siehst dann alles, was auch ohne Anmeldung öffentlich ist — Suche, Sammlungen,
+        Themenseiten und Volltexte. <strong>Inhalte anlegen oder ändern geht damit nicht.</strong>
+        Du kannst dich später jederzeit anmelden, indem du die Verbindung neu einrichtest.
+      </p>
+    </div>
+
+    <!-- polite, not assertive: the result follows a deliberate action, so it
+         should not interrupt what a screen reader is saying. -->
+    <p class="status" id="status" role="status" aria-live="polite">Anfrage wird geprüft …</p>
+
+    <!-- The button starts disabled, and without JavaScript nothing ever enables
+         it. That is not a bug to work around: the password is encrypted in the
+         browser, so a page without scripting has no safe way to send it. Say so
+         rather than leaving a dead button. -->
+    <noscript>
+      <p class="status error">Für diese Seite wird JavaScript benötigt — dein Passwort wird
+        im Browser verschlüsselt, bevor irgendetwas gesendet wird.</p>
+    </noscript>
+  </div>
+
+  <div class="warn">
+    <p><strong>Nur anmelden, wenn du dieses Programm gerade selbst verbunden hast.</strong>
+      Wer den Zugriff bekommt, kann bis zur Sperrung mit deinen Rechten arbeiten.</p>
+  </div>
+
+  <footer>
+    <p>{{REPOSITORY_NAME}} · <a href="/">Zur Launcher-Seite</a></p>
+  </footer>
+</main>
+<script type="module" src="/authorize.js"></script>
+</body>
+</html>

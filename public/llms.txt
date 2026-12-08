@@ -1,0 +1,59 @@
+# {{REPOSITORY_NAME}} — public read-only REST API
+
+Teaching material from an edu-sharing repository. All responses are JSON,
+no authentication, GET only. Base URL: this host.
+
+## Search (start here)
+
+GET /api/search/<term>        ← preferred for AI tools: the term rides in the
+                                PATH, so it survives fetch layers that strip
+                                query strings from model-built URLs.
+GET /api/search?q=<term>      ← equivalent alias.
+
+Optional query parameters (graceful when missing): learningResourceType,
+license, maxContent (1-25), maxCollections, fields=<comma list>. Filters the
+repository cannot apply are reported in the answer instead of applied.
+
+Response fields: query, content, collections, topicPages.
+Self-check: the response field "query" must echo your term. An empty "query"
+plus a "warnings" array means the query string was stripped in transit — switch
+to the path form or ask the user to paste the full URL into the chat.
+
+Add format=html to render the SAME search as a readable HTML page — use it when
+your tooling can only consume web pages (reader pipelines), not raw JSON.
+
+## More endpoints
+
+GET /api/topic-page?collectionId=<id>   Topic page (swimlanes of items)
+GET /api/collection?nodeId=<id>         List/search one collection's contents
+
+Some instances offer more (collection texts, Wikipedia, ready-made skills); an
+endpoint this instance does not offer answers 404.
+
+Per hit: title, description (may contain scraping noise — paraphrase, do not
+quote), url (human page), license (empty = licence unclear).
+
+## MCP
+
+The same server speaks the Model Context Protocol at POST /mcp
+(Streamable HTTP/SSE). Call tools/list for the current set (search_all is
+the one to start with) — prefer MCP over REST when your client supports
+connectors.
+
+**No credential is needed to read.** A request with no Authorization header
+answers normally and lists every tool.
+
+**Creating or editing content needs an account on the repository.** Those tools
+are listed for everyone, but they refuse the call without a login and answer
+with an OAuth challenge, so a client that supports it can start the sign-in
+itself. Where the operator enabled sign-in:
+
+- OAuth 2.1: discovery at /.well-known/oauth-authorization-server.
+- A pasted key: a person fetches one at /auth and enters it as
+  `Authorization: Bearer …`. Revoke at /auth-revoke.html.
+
+## Pages for people
+
+/                    Start page: the MCP address and all links
+/auth                Fetch an access key
+/auth-revoke.html    Revoke one key, or every key of an account

@@ -1,0 +1,18 @@
+{
+  "source": "https://vocabs.openeduhub.de/w3id.org/openeduhub/vocabs/educationalContext/index.json",
+  "notes": ["Grade aliases (\"klasse 5\", \"5. klasse\"): grades 1-4 Grundschule, 5-10 Sekundarstufe I, 11-13 Sekundarstufe II; models carry a grade verbatim, and numbers are unbridgeable by edit distance.","\"elementary school\" belongs to Grundschule, not Elementarbereich: in English it is primary school, and on both entries the first-wins exact match sent an English filter to the pre-school concept."],
+  "entries": [
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/elementarbereich","labels":["Elementarbereich","elementarstufe","elementary level","kita","kindergarten"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/schule","labels":["Schule","school"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/grundschule","labels":["Primarstufe","grundschule","primary school","elementary school","primär","klasse 1","1. klasse","klasse 2","2. klasse","klasse 3","3. klasse","klasse 4","4. klasse"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/sekundarstufe_1","labels":["Sekundarstufe I","sekundarstufe 1","secondary i","lower secondary school","sek i","sek1","sekundarstufe1","klasse 5","5. klasse","klasse 6","6. klasse","klasse 7","7. klasse","klasse 8","8. klasse","klasse 9","9. klasse","klasse 10","10. klasse"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/sekundarstufe_2","labels":["Sekundarstufe II","sekundarstufe 2","secondary ii","upper secondary school","sek ii","sek2","gymnasium","oberstufe","klasse 11","11. klasse","klasse 12","12. klasse","klasse 13","13. klasse"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/hochschule","labels":["Hochschule","higher education","universität","uni","studium","hochschulbildung"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/berufliche_bildung","labels":["Berufliche Bildung","vocational education","berufsausbildung","berufsschule","ausbildung"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/fortbildung","labels":["Fortbildung","further education","weiterbildung","fortbildungen"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/erwachsenenbildung","labels":["Erwachsenenbildung","continuing education","erwachsene"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/foerderschule","labels":["Förderschule","special education","sonderpädagogische förderung","förderung"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/fernunterricht","labels":["Fernunterricht","distance learning","fernstudium","e-learning"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/educationalContext/informelles_lernen","labels":["Informelles Lernen","informal learning"]}
+  ]
+}

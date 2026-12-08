@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MCP-Server · {{REPOSITORY_NAME}}</title>
+  <meta name="description" content="Der MCP-Server von {{REPOSITORY_NAME}}: Unterrichtsmaterial aus einem edu-sharing-Repository in deiner KI suchen, lesen und — mit Anmeldung — bearbeiten." />
+  <style>
+    :root { color-scheme: light; }
+    body { font: 16px/1.6 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem;
+           color: #1a1a1a; background: #ffffff; }
+    h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+    h2 { font-size: 1.15rem; margin-top: 2rem; }
+    code { background: #f2f2f2; padding: .1rem .3rem; border-radius: 4px; }
+    a { color: #14539a; }
+    .sub { color: #565656; margin-top: 0; }
+    footer { margin-top: 2.5rem; color: #565656; font-size: .9rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>MCP-Server</h1>
+  <p class="sub">{{REPOSITORY_NAME}}</p>
+
+  <p>
+    Dieser Server macht das Unterrichtsmaterial von {{REPOSITORY_NAME}} für KI-Programme
+    zugänglich: suchen, Sammlungen und Themenseiten durchgehen, den Text eines Materials lesen
+    und — mit Anmeldung — Datensätze und Sammlungen anlegen und bearbeiten.
+  </p>
+  <p lang="en">English: this server gives AI clients access to the teaching material of
+    {{REPOSITORY_NAME}} over the Model Context Protocol and a read-only REST API.</p>
+
+  <h2 id="mcp-h">In deiner KI eintragen (MCP)</h2>
+  <p>
+    Trage im KI-Programm einen MCP-Server (Connector) mit der Adresse dieser Seite und dem Pfad
+    <code>/mcp</code> ein. Ohne Anmeldung kannst du suchen und lesen; das Werkzeug
+    <code>search_all</code> ist der beste Einstieg.
+  </p>
+
+  <h2 id="rest-h">Ohne MCP: die REST-Schnittstelle</h2>
+  <p>
+    Öffentlich und nur lesend, Antworten als JSON. Zum Beispiel
+    <code>/api/search/Bruchrechnung</code>, oder als lesbare Seite
+    <code>/api/search/Bruchrechnung?format=html</code>. Die Beschreibung für KI-Programme steht in
+    <a href="/llms.txt">llms.txt</a>.
+  </p>
+
+  <h2 id="auth-h">Anmelden zum Bearbeiten</h2>
+  <ul>
+    <li>Programme mit OAuth starten die Anmeldung selbst, sobald ein Schreib-Werkzeug sie braucht.</li>
+    <li><a href="/auth">Zugang holen</a> — ein verschlüsselter Zugangsblock zum Einfügen als Header.</li>
+    <li><a href="/auth-revoke.html">Zugang sperren</a> — einen Block oder alle Blöcke eines Kontos.</li>
+  </ul>
+  <p>Beides gibt es nur, wo der Betreiber die Anmeldung eingerichtet hat.</p>
+
+  <footer>
+    <p>{{REPOSITORY_NAME}} · edu-sharing MCP-Server</p>
+  </footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,53 @@
+{
+  "id": "edu-sharing-default",
+  "label": "edu-sharing (Standard-Metadatensatz)",
+  "metadataSet": "-default-",
+  "dimensions": {
+    "discipline": {
+      "property": "ccm:taxonid",
+      "vocabulary": {
+        "source": "snapshot"
+      },
+      "filter": false,
+      "facet": false,
+      "write": true
+    },
+    "educationalContext": {
+      "property": "ccm:educationalcontext",
+      "vocabulary": {
+        "source": "snapshot"
+      },
+      "filter": false,
+      "facet": false,
+      "write": true
+    },
+    "learningResourceType": {
+      "property": "ccm:educationallearningresourcetype",
+      "vocabulary": {
+        "source": "snapshot"
+      },
+      "filter": true,
+      "facet": true,
+      "write": true
+    },
+    "license": {
+      "property": "ccm:commonlicense_key",
+      "vocabulary": {
+        "source": "builtin",
+        "table": "license"
+      },
+      "filter": true,
+      "facet": false,
+      "write": true
+    }
+  },
+  "licenseGroups": {
+    "OER": [
+      "CC_0",
+      "PDM",
+      "CC_BY",
+      "CC_BY_SA"
+    ]
+  },
+  "vocabularySnapshot": "vocabularies/edu-sharing-default.json"
+}

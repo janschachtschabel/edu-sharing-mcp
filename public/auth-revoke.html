@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MCP-Zugang sperren · {{REPOSITORY_NAME}}</title>
+  <meta name="description" content="Einen zuvor erzeugten Zugangsblock für den MCP-Server sperren. Danach funktioniert er sofort nicht mehr." />
+  <link rel="stylesheet" href="/auth.css" />
+</head>
+<body>
+<main>
+  <h1>MCP-Zugang sperren</h1>
+  <p class="lede">
+    Ein gesperrter Block funktioniert sofort nicht mehr — auch dann nicht, wenn ihn
+    jemand anderes hat.
+  </p>
+  <p class="lang-note" lang="en">English: this page revokes a previously issued access block.</p>
+
+  <div class="card">
+    <h2 id="form-heading">Block sperren</h2>
+    <form id="revoke-form" novalidate aria-labelledby="form-heading">
+      <div class="field">
+        <label for="block">Zugangsblock</label>
+        <textarea id="block" name="block" spellcheck="false" required
+                  aria-describedby="block-hint"></textarea>
+        <p class="hint" id="block-hint">
+          Der Wert aus den Einstellungen deines KI-Programms. Mit oder ohne
+          <code class="mono">Bearer</code> am Anfang — beides geht.
+        </p>
+      </div>
+      <div class="actions">
+        <button type="submit" id="submit">Diesen Zugang sperren</button>
+        <a href="/auth.html">Neuen Zugang holen</a>
+      </div>
+    </form>
+
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="card">
+    <h2 id="account-heading">Block nicht zur Hand? Alle Zugänge sperren</h2>
+    <p>
+      Wenn du dich über <strong>„Mit {{REPOSITORY_NAME}} verbinden"</strong> angemeldet hast, hast du den
+      Block nie gesehen — er ging direkt an dein KI-Programm. Melde dich hier an, dann
+      werden <em>alle</em> Zugänge deines Kontos gesperrt.
+    </p>
+    <form id="account-form" novalidate aria-labelledby="account-heading">
+      <div class="field">
+        <label for="user">Benutzername</label>
+        <input type="text" id="user" name="user" autocomplete="username"
+               spellcheck="false" required />
+      </div>
+      <div class="field">
+        <label for="secret">Passwort</label>
+        <input type="password" id="secret" name="secret" autocomplete="current-password"
+               required aria-describedby="secret-hint" />
+        <p class="hint" id="secret-hint">
+          Wird im Browser verschlüsselt und nur zur Prüfung an {{REPOSITORY_NAME}} weitergereicht —
+          genau wie beim Holen eines Zugangs.
+        </p>
+      </div>
+      <div class="actions">
+        <button type="submit" id="account-submit">Alle meine Zugänge sperren</button>
+      </div>
+    </form>
+
+    <p class="status" id="account-status" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="warn">
+    <h2>Passwort gewechselt?</h2>
+    <p>
+      Ein <strong>Wechsel deines Passworts bei {{REPOSITORY_NAME}}</strong> macht ebenfalls sofort
+      <em>alle</em> deine Zugangsblöcke unbrauchbar, weil jeder von ihnen das alte
+      Passwort enthält. Die Einträge bleiben dabei aber gelistet — wer ganz aufräumen
+      will, sperrt sie <strong>vor</strong> dem Wechsel oben.
+    </p>
+  </div>
+
+  <footer>
+    <p>{{REPOSITORY_NAME}} · <a href="/">Zur Launcher-Seite</a></p>
+  </footer>
+</main>
+<script type="module" src="/auth-revoke.js"></script>
+</body>
+</html>

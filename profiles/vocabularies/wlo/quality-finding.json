@@ -1,0 +1,11 @@
+{
+  "source": "mds_oeh, captions measured 2026-08-18",
+  "notes": ["The verdict vocabulary of the quality findings aspects. Labels are the repository's own captions; the aliases are ours.","\"human\": true marks a verdict that states a PERSON checked. It stays in the vocabulary (a lookup must not misreport what the repository holds); the write path refuses it, because a model cannot attest that a person looked."],
+  "entries": [
+    {"id":"http://w3id.org/openeduhub/vocabs/quality/auto_findings","labels":["Auffälligkeiten gefunden (Maschine)","auto_findings","befund","auffälligkeiten","auffaelligkeiten","maschinell auffällig"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/quality/no_auto_findings","labels":["keine Auffälligkeiten gefunden (Maschine)","no_auto_findings","kein befund","keine auffälligkeiten","keine auffaelligkeiten","maschinell unauffällig"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/quality/human_findings","labels":["Auffälligkeiten gefunden (Mensch)","human_findings"],"human":true},
+    {"id":"http://w3id.org/openeduhub/vocabs/quality/no_human_findings","labels":["keine Auffälligkeiten gefunden (Mensch)","no_human_findings"],"human":true},
+    {"id":"http://w3id.org/openeduhub/vocabs/quality/unchecked","labels":["Ungeprüft","unchecked","ungeprüft","ungeprueft","nicht geprüft"]}
+  ]
+}

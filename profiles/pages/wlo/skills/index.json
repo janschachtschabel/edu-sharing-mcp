@@ -1,0 +1,16 @@
+{
+  "skills": [
+    {
+      "id": "repo-search",
+      "name": "WLO Search",
+      "description": "Find open educational resources (OER) from WirLernenOnline via the public WLO REST API and summarise them for the user.",
+      "file": "wlo-search.skill.md"
+    },
+    {
+      "id": "wlo-topic-launcher",
+      "name": "WLO Topic Launcher",
+      "description": "Guide a learner into a WirLernenOnline topic page (structured entry point) and its background texts.",
+      "file": "wlo-topic-launcher.skill.md"
+    }
+  ]
+}

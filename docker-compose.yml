@@ -1,0 +1,298 @@
+# docker-compose for the self-hosted edu-sharing MCP server (vServer deployment).
+# Full walkthrough — build, .env, TLS reverse proxy, verification — in
+# docs/DEPLOYMENT.md.
+#
+#   cp .env.example .env               # optional: override any setting below
+#   docker compose up -d --build       # build + run detached
+#   docker compose logs -f             # follow logs
+#   curl localhost:3000/health         # -> {"status":"ok",...}
+#
+# Endpoints once up: POST /mcp (MCP, SSE), GET /health, GET /api/* (public REST),
+# GET /launcher.html (prompt launcher), GET /api/skills[/<id>] (skill Markdown).
+#
+# Every setting below is overridable WITHOUT editing this file: put it in a `.env`
+# next to this compose file (auto-loaded) or export it in the shell. Defaults keep
+# `docker compose up` working out of the box.
+#
+# The converse is the trap: compose reads `.env` for `${...}` INTERPOLATION only,
+# so a variable this file never names does NOT reach the container — it is set,
+# ignored, and nothing is logged. Every setting `.env.example` documents is
+# therefore listed below (`tests/guards/deploy-env-passthrough.test.ts` enforces it);
+# add the pass-through line here whenever a new one is introduced.
+#
+# REVERSE PROXY (nginx / Traefik / Caddy) terminating TLS in front: the image
+# serves real SSE (MCP_SSE=1), which breaks if the proxy buffers the `/mcp`
+# response. See docs/DEPLOYMENT.md for the required nginx config
+# (`proxy_buffering off;`, long read timeout) — without it, ChatGPT never receives
+# the stream.
+
+#
+# HOSTINGER (Docker Manager → Compose from URL): this file is built for it.
+#   - No build here: the image is pulled from GHCR (built by
+#     .github/workflows/docker-publish.yml on every push to main). Hostinger
+#     keeps only this file, the Dockerfile and `.env` in /docker/<app>/, so a
+#     `build: .` would fail on every redeploy. Local build:
+#       docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#   - HTTPS comes from Hostinger's own Traefik via the labels below (DOMAIN +
+#     PATH_PREFIX). Several instances can share ONE domain: each gets its own
+#     PATH_PREFIX (e.g. /wlo, /nipio) and its own PORT — PORT also names the
+#     Traefik router, so it MUST differ between instances on the same VPS.
+#   - The first deploy works without any variable; the container then restarts
+#     until REPOSITORY_URL is set in `.env` (the server refuses to guess one).
+
+services:
+  edusharing-mcp:
+    image: "${IMAGE:-ghcr.io/janschachtschabel/edu-sharing-mcp:latest}"
+    # Fetch the newest image on every (re)deploy from the Hostinger panel.
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      # Published on all interfaces by default so the instance is also reachable
+      # directly as http://<vps>:<PORT>/mcp (plain HTTP — for tests; MCP clients
+      # like Claude/ChatGPT need the HTTPS route via Traefik below). Set
+      # BIND_ADDR=127.0.0.1 to serve through Traefik only. Container and host use
+      # the same PORT.
+      - "${BIND_ADDR:-0.0.0.0}:${PORT:-3000}:${PORT:-3000}"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-edusharing-mcp-web}"
+      - "traefik.http.routers.esmcp-${PORT:-3000}.rule=Host(`${DOMAIN:-}`) && PathPrefix(`${PATH_PREFIX:-/}`)"
+      - "traefik.http.routers.esmcp-${PORT:-3000}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.esmcp-${PORT:-3000}.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.esmcp-${PORT:-3000}.middlewares=esmcp-${PORT:-3000}-strip"
+      - "traefik.http.middlewares.esmcp-${PORT:-3000}-strip.stripprefix.prefixes=${PATH_PREFIX:-/}"
+      - "traefik.http.services.esmcp-${PORT:-3000}.loadbalancer.server.port=${PORT:-3000}"
+    # ── DO NOT EDIT THIS BLOCK TO CONFIGURE THE SERVER ───────────────────────
+    #
+    # Every line below is a PASS-THROUGH, not a setting: `${VAR:-default}` takes
+    # the value from the `.env` next to this file. Put your values THERE — this
+    # file is what a `git pull` overwrites, and a value edited in here is also a
+    # value that ends up in the repository.
+    #
+    # The sections mirror `.env.example`, which explains what each one is for and
+    # — more usefully — which ones you can ignore. The short version: for an
+    # anonymous read-only deployment you set NOTHING, and for personal logins you
+    # set exactly one thing (§2).
+    #
+    # Empty defaults (`${VAR:-}`) are deliberate: they let `src/repo-config.ts`
+    # own every number, next to the measurement that justifies it.
+    environment:
+
+      # ── 1 — which repository ────────────────────────────────────────────────
+      # Required, and empty pass-through like every other line here. There is no
+      # default anywhere (code, image, compose): the server refuses to start
+      # until `.env` names the instance. A default once let a deployment whose
+      # `.env` lacked the variable write into the LIVE catalogue while everything
+      # around it said staging.
+      REPOSITORY_URL: "${REPOSITORY_URL:-}"
+      # Optional: the collection whose children are the top level. Unset = the
+      # repository's public level-0 collections. WLO needs it set (see .env.example).
+      ROOT_COLLECTION_ID: "${ROOT_COLLECTION_ID:-}"
+      # Metadata profile: a built-in id from profiles/ or the path to a JSON file
+      # mounted into the container. Empty = the code's default
+      # (`edu-sharing-default`). WirLernenOnline needs `PROFILE=wlo` in `.env`.
+      PROFILE: "${PROFILE:-}"
+      # Metadata set the search endpoints are addressed to. Empty = the
+      # profile's (`-default-`; `mds_oeh` for `wlo`).
+      MDS_ID: "${MDS_ID:-}"
+      # Medium word in a query → content-type filter. Empty = on for `mds_oeh`,
+      # off for any other metadata set (see `.env.example`).
+      DERIVE_RESOURCE_TYPE: "${DERIVE_RESOURCE_TYPE:-}"
+      COLLECTION_TYPE: "${COLLECTION_TYPE:-}"
+      DISABLED_TOOLS: "${DISABLED_TOOLS:-}"
+      # Name announced in the MCP handshake, /health and the log. Empty = the
+      # code's default (`edu-sharing-mcp`).
+      MCP_SERVER_NAME: "${MCP_SERVER_NAME:-}"
+      # Repository name and aliases used in the instructions, the search status
+      # and the login messages. Empty = `edu-sharing`, no aliases.
+      REPOSITORY_NAME: "${REPOSITORY_NAME:-}"
+      REPOSITORY_ALIASES: "${REPOSITORY_ALIASES:-}"
+
+      # ── 2 — personal logins (the recommended way for people) ────────────────
+      # Unset = feature off: the /auth/… endpoints answer 404, the pages say so,
+      # and a Bearer header is refused, exactly as before. Setting the key is all
+      # it takes; the other two lines here are the rotation window and a path that
+      # already matches the volume below.
+      #
+      # The private key decrypts EVERY issued block back into a live WLO password,
+      # so keep it in the .env on the server — never in the image, never in the
+      # repository.
+      AUTH_PRIVATE_KEY: "${AUTH_PRIVATE_KEY:-}"
+      AUTH_PRIVATE_KEY_PREVIOUS: "${AUTH_PRIVATE_KEY_PREVIOUS:-}"
+      # Must point INTO the volume below; anywhere else is read-only and the
+      # feature would stay off with the registry error in the log.
+      AUTH_REGISTRY_PATH: "${AUTH_REGISTRY_PATH:-/data/access-registry.json}"
+
+      # ── 3 — shared service account (one identity for everybody) ─────────────
+      # Both unset → the server reads fully anonymously, which is the default and
+      # needs no configuration. Redundant once §2 is in use.
+      #
+      # Set them in the .env NEXT TO THIS FILE, and QUOTE the password:
+      #     SERVICE_PASSWORD='geheim#mit!zeichen'
+      # An unquoted '#' starts an inline comment and the value is silently
+      # TRUNCATED. A wrong password is NOT a downgrade to public content: WLO
+      # answers 401 and every query fails, so the server returns nothing at all.
+      # The startup log says which case you are in ("repository credential
+      # verified" vs. "configured but NOT accepted").
+      #
+      # The account applies to the MCP endpoint only — GET /api/* and the
+      # launcher stay anonymous by design, since they are reachable without any
+      # login and would otherwise expose whatever the account can see.
+      SERVICE_USER: "${SERVICE_USER:-}"
+      SERVICE_PASSWORD: "${SERVICE_PASSWORD:-}"
+      # Only for the SERVICE account: with a personal login, writing is always on.
+      #   ALLOW_SERVICE_WRITES – lets the shared account write. Without it the
+      #     14 curation tools are still LISTED (deliberately, since 2026-08-05: a
+      #     model that never sees a write tool never asks the host to sign anyone
+      #     in) but every call is refused in service mode.
+      #   ALLOW_PREPARED_WRITES – lets a signed-in caller PREPARE a write for
+      #     an embedding to execute, instead of executing it. Grants no rights of
+      #     its own; off unless something is embedded.
+      #   INBOX_ID             – where service-account creates are filed;
+      #     required before that account can create anything.
+      ALLOW_SERVICE_WRITES: "${ALLOW_SERVICE_WRITES:-}"
+      ALLOW_PREPARED_WRITES: "${ALLOW_PREPARED_WRITES:-}"
+      INBOX_ID: "${INBOX_ID:-}"
+      # Receiver of an editorial review (submit_content). Empty = submitting is
+      # refused; there is no default receiver.
+      REVIEW_RECEIVER: "${REVIEW_RECEIVER:-}"
+
+      # ── 4 — which tools exist ───────────────────────────────────────────────
+      # These decide which tools EXIST, not just how they behave, so leaving one
+      # out of this list silently removes a feature. Unset is the safe default
+      # (the code reads each as `(raw ?? '').trim()`, so empty = not configured).
+      #
+      # Tools that declare themselves UNSAFE (see .env.example for what that
+      # means and which one it currently is). Defaulted to "all" — the opposite
+      # of the code's own default — because a deployment is exactly where the
+      # unclosable risk matters: `get_url_text` reads an arbitrary caller-chosen
+      # URL through the extraction service, and a redirect from that URL into an
+      # internal address happens in Playwright's process, where we cannot see it.
+      # Set to an empty value to switch such tools on. Note the missing colon:
+      # `${VAR-all}` falls back only when the variable is UNSET, while
+      # `${VAR:-all}` would also override an explicitly EMPTY value — and then
+      # the documented way to switch the tools on would silently not work.
+      DISABLE_UNSAFE_TOOLS: "${DISABLE_UNSAFE_TOOLS-all}"
+      # Narrows the skill search to one collection subtree (unset → the whole
+      # repository, filtered by the `ai_skill` content type) and gives
+      # GET /api/collection its default collection.
+      SKILLS_COLLECTION_ID: "${SKILLS_COLLECTION_ID:-}"
+      # two-tool (default: search_skill + get_skill) | one-tool (get_skill_for_task).
+      SKILL_TOOL_MODE: "${SKILL_TOOL_MODE:-}"
+      # Set → search_skill (the repository-wide skill search) is not registered;
+      # skills are reached through the collection that approves them.
+      # get_skill and get_skill_registry are unaffected.
+      DISABLE_SKILL_SEARCH: "${DISABLE_SKILL_SEARCH:-}"
+      # Set → every search result carries its collection's skill registry.
+      # The skill-registry cache. ON by default: it keeps each collection's
+      # catalogue warm in the background (source: the collection's children
+      # listing, refreshed every 5 min) so a result carries it for free. Without
+      # it the same answer cost ~1.0-1.4 s per collection, in the request path.
+      SKILL_CACHE: "${SKILL_CACHE:-}"
+      SKILL_CACHE_REFRESH_MS: "${SKILL_CACHE_REFRESH_MS:-}"
+      SKILL_CACHE_TTL_MS: "${SKILL_CACHE_TTL_MS:-}"
+      # lean (default: the ChatGPT convention's {id,title,url}) | rich (adds the
+      # search_all buckets + widget to `search`). See .env.example for the
+      # unmeasured risk that comes with rich.
+      SEARCH_OUTPUT_MODE: "${SEARCH_OUTPUT_MODE:-}"
+      # Text extraction (optional external service). Unset → full text comes from
+      # the repository's own /textContent only; the server logs that at startup.
+      TEXT_EXTRACTION_URL: "${TEXT_EXTRACTION_URL:-}"
+
+      # ── 5 — network and operation ───────────────────────────────────────────
+      # Both already correct for the setup this file describes (behind a
+      # TLS-terminating proxy). Touch them only when running without one.
+      #
+      # Real SSE streaming (image default) for ChatGPT developer mode. Set 0 for
+      # single-JSON responses (curl / simple clients).
+      MCP_SSE: "${MCP_SSE:-1}"
+      # Derive the client IP from X-Forwarded-For (rightmost, proxy-appended hop)
+      # for per-client rate limiting behind a proxy. Set 0 if directly exposed.
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      # The public address of this deployment, exactly as a client types it.
+      # Required for the OAuth login flow: without it the OAuth paths answer 404,
+      # unless TRUST_PROXY=1 lets the address be derived from the request's Host
+      # header — which the caller chooses. Set it; it costs one line.
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      # Port the server listens on inside the container. The port mapping and
+      # the Traefik service label above use the same variable, so all three
+      # stay in step. Empty = the code's default (3000).
+      PORT: "${PORT:-}"
+
+      # ── 6 — limits and timings (leave alone unless you have a reason) ───────
+      # Every default here is EMPTY on purpose, so the number lives in exactly one
+      # place — `src/repo-config.ts`, next to the measurement that justifies it.
+      # Restating one here silently wins over the code: this file pinned
+      # FETCH_TIMEOUT_MS at 10000 long after the code moved to 20000, so every
+      # container ran the timeout that was measured too short and cut a 4.2–8.0 s
+      # create off mid-flight. `tests/guards/deploy-env-passthrough.test.ts` enforces it.
+      RATE_LIMIT_RPM: "${RATE_LIMIT_RPM:-}"
+      API_RATE_LIMIT_RPM: "${API_RATE_LIMIT_RPM:-}"
+      # How many DISTINCT logins one client address may present per 10 minutes
+      # (a personal login is forwarded upstream, so this caps using the server to
+      # guess WLO logins). 0 disables; empty = the code's default of 10.
+      AUTH_CREDENTIAL_LIMIT: "${AUTH_CREDENTIAL_LIMIT:-}"
+      # The same cap for /auth/ticket, on its own budget: a ticket is
+      # machine-issued and unguessable while its address is routinely shared (an
+      # embedded widget puts a school behind one NAT). 0 disables; empty = the
+      # code's default of 200.
+      TICKET_CREDENTIAL_LIMIT: "${TICKET_CREDENTIAL_LIMIT:-}"
+      MAX_BODY_BYTES: "${MAX_BODY_BYTES:-}"
+      FETCH_TIMEOUT_MS: "${FETCH_TIMEOUT_MS:-}"
+      TEXT_TIMEOUT_MS: "${TEXT_TIMEOUT_MS:-}"
+      POOL_SIZE: "${POOL_SIZE:-}"
+      TOPIC_POOL: "${TOPIC_POOL:-}"
+      COMPENDIUM_SECTION_MAX: "${COMPENDIUM_SECTION_MAX:-}"
+
+      # ── 7 — widgets / ChatGPT submission (special case) ─────────────────────
+      # WIDGET_DOMAIN must stay unset for Claude and every non-ChatGPT host —
+      # see the README env table.
+      WIDGET_DOMAIN: "${WIDGET_DOMAIN:-}"
+      WIDGET_MIME: "${WIDGET_MIME:-}"
+      # Extra CSP image hosts. Empty here means "keep the built-in default" —
+      # `none` is the word that switches them off (see .env.example).
+      WIDGET_IMAGE_DOMAINS: "${WIDGET_IMAGE_DOMAINS:-}"
+    # Resource + privilege hardening. The server is a DoS/amplification surface,
+    # so cap memory/CPU (a spike can't OOM the host, only the container), drop all
+    # Linux capabilities (it binds port 3000 > 1024, needs none), forbid privilege
+    # escalation, and run a read-only root filesystem (the app writes nothing; a
+    # small tmpfs covers /tmp).
+    mem_limit: 512m
+    cpus: 1.0
+    read_only: true
+    tmpfs:
+      - /tmp
+    # The ONE writable place, and only because the access-block allow-list has
+    # to survive a restart. `read_only: true` above still covers everything
+    # else — a named volume mounted at /data is not a relaxation of it.
+    #
+    # It holds access IDs, user names and issue times; never a credential
+    # (pinned by tests/auth/access-registry.test.ts). Back it up: the list is a
+    # POSITIVE list, so losing it invalidates every issued block and everyone
+    # has to fetch a new one.
+    volumes:
+      - wlo-access-registry:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Liveness is defined by the image (Dockerfile HEALTHCHECK → wget /health);
+    # compose inherits it, so it is intentionally not duplicated here.
+
+# Named volume for the access-block allow-list. The name keeps its historical
+# `wlo-` prefix on purpose: renaming a volume creates an EMPTY one, which would
+# invalidate every issued access block on the next deploy.
+# Declared here because compose
+# refuses to start a service referencing an undeclared named volume. Its contents
+# survive `docker compose down`, but NOT `down -v` — and losing it invalidates
+# every issued access block (the list is a positive list, by design).
+volumes:
+  wlo-access-registry:
+
+# Fixed network name instead of an `external: true` network: created if it is
+# missing, shared if it exists — a missing external network would abort the
+# Hostinger deploy. Hostinger's Traefik runs in host network mode and reaches
+# the container on this network.
+networks:
+  default:
+    name: "${TRAEFIK_NETWORK:-edusharing-mcp-web}"

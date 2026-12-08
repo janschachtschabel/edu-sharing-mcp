@@ -1,0 +1,13 @@
+{
+  "source": "https://vocabs.openeduhub.de/w3id.org/openeduhub/vocabs/intendedEndUserRole/index.json",
+  "notes": [],
+  "entries": [
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/author","labels":["Autor/in","autor","autorin","author"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/counsellor","labels":["Berater/in","berater","beraterin","counsellor","ratgeber/in"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/learner","labels":["Lerner/in","lernende","lernender","schüler","schülerin","learner","students"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/manager","labels":["Verwaltung","manager","schulleitung","leitung"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/parent","labels":["Eltern","parent","elter","elternteil","erziehungsberechtigter","sorgeberechtigter"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/teacher","labels":["Lehrer/in","lehrer","lehrerin","lehrende","lehrender","teacher","lehrkraft","pädagoge","pädagogin"]},
+    {"id":"http://w3id.org/openeduhub/vocabs/intendedEndUserRole/other","labels":["Andere","other","sonstige"]}
+  ]
+}
