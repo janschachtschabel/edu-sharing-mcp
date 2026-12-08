@@ -1,0 +1,6 @@
+# Same bytes on every checkout: widget URIs are content hashes over source
+# files, so CRLF on Windows would yield different hashes than CI/Linux.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
