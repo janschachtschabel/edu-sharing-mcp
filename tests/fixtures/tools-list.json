@@ -633,14 +633,14 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/browse-519a2535.html",
+        "resourceUri": "ui://widget/browse-f1e9e9f8.html",
         "visibility": [
           "model",
           "app"
         ],
         "widgetAccessible": true
       },
-      "openai/outputTemplate": "ui://widget/browse-519a2535.html",
+      "openai/outputTemplate": "ui://widget/browse-f1e9e9f8.html",
       "openai/widgetAccessible": true,
       "securitySchemes": [
         {
@@ -1753,9 +1753,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -2358,9 +2358,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/reading-f1bcc4ba.html"
+        "resourceUri": "ui://widget/reading-de62f957.html"
       },
-      "openai/outputTemplate": "ui://widget/reading-f1bcc4ba.html",
+      "openai/outputTemplate": "ui://widget/reading-de62f957.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -2485,9 +2485,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/reading-f1bcc4ba.html"
+        "resourceUri": "ui://widget/reading-de62f957.html"
       },
-      "openai/outputTemplate": "ui://widget/reading-f1bcc4ba.html",
+      "openai/outputTemplate": "ui://widget/reading-de62f957.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -2890,9 +2890,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -3257,9 +3257,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -3723,9 +3723,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/topic-page-f2f63a7c.html"
+        "resourceUri": "ui://widget/topic-page-78e81310.html"
       },
-      "openai/outputTemplate": "ui://widget/topic-page-f2f63a7c.html",
+      "openai/outputTemplate": "ui://widget/topic-page-78e81310.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -4487,9 +4487,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/browse-519a2535.html"
+        "resourceUri": "ui://widget/browse-f1e9e9f8.html"
       },
-      "openai/outputTemplate": "ui://widget/browse-519a2535.html",
+      "openai/outputTemplate": "ui://widget/browse-f1e9e9f8.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -5947,9 +5947,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -6254,9 +6254,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -6587,9 +6587,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -6986,9 +6986,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
@@ -7310,9 +7310,9 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://widget/search-results-acecefc7.html"
+        "resourceUri": "ui://widget/search-results-1a42c57f.html"
       },
-      "openai/outputTemplate": "ui://widget/search-results-acecefc7.html",
+      "openai/outputTemplate": "ui://widget/search-results-1a42c57f.html",
       "securitySchemes": [
         {
           "type": "noauth"
