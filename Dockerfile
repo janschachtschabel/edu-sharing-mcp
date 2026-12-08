@@ -13,7 +13,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 # No repository is baked in: the server refuses to start without one. Set it
 # at run time, e.g.:
-#   docker run -e REPOSITORY_URL=https://repository.example.org/edu-sharing edusharing-mcp
+#   docker run -e REPOSITORY_URL=https://repository.example.org/edu-sharing ghcr.io/janschachtschabel/edu-sharing-mcp
 ENV PORT=3000
 # Serve real SSE by default — ChatGPT developer mode on the vServer needs it.
 # The reverse proxy in front MUST disable response buffering (see docker-compose.yml).

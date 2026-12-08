@@ -1,4 +1,4 @@
-# WLO MCP Server — Werkzeuge kompakt
+# edu-sharing MCP Server — Werkzeuge kompakt
 
 Ausführliche Referenz: [`TOOLS.md`](./TOOLS.md)
 

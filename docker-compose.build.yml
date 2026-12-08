@@ -1,6 +1,6 @@
 # Local build instead of pulling the GHCR image (NOT for Hostinger):
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 services:
-  edusharing-mcp:
+  edu-sharing-mcp:
     build: .
     pull_policy: build

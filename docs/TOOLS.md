@@ -1,4 +1,4 @@
-# WLO MCP Server — Funktionsübersicht mit Chat-Triggern
+# edu-sharing MCP Server — Funktionsübersicht mit Chat-Triggern
 
 Vollständige Referenz des aktuell unterstützten Funktionsumfangs: **46 MCP-Tools**
 (32 lesende, 14 kuratierende), 4 interaktive Widgets und die öffentlichen

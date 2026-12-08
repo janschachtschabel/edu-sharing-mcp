@@ -1,4 +1,4 @@
-# WLO MCP Server — Integrations-Referenz
+# edu-sharing MCP Server — Integrations-Referenz
 
 Für das Team und für Entwicklerinnen und Entwickler, die einen Chatbot oder eine
 andere Anwendung anbinden. Ein Dokument, drei Fragen:

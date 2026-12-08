@@ -1,4 +1,4 @@
-# WLO MCP Server — Referenz
+# edu-sharing MCP Server — Referenz
 
 Stellt die offenen Bildungsinhalte von WirLernenOnline (edu-sharing) über das
 Model Context Protocol bereit: Suche, Sammlungen, Themenseiten, Volltexte,

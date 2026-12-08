@@ -79,7 +79,7 @@ the deployment-relevant ones:
 | `INBOX_ID` | `-inbox-` | nodeId of the folder new records are filed in under the service account; editing existing records does not need it. Default is the repository's `-inbox-` alias. |
 | `AUTH_PRIVATE_KEY` | _(unset)_ | Switches on **personal access blocks**: a user fetches an encrypted block at `https://<host>/auth`, pastes it once into their AI host's `Authorization` field, and revokes it at `/auth-revoke.html`. Unset = off; the `/auth/…` endpoints answer 404 and the pages say the server is not issuing access. Generate with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. **It decrypts every issued block into a live WLO password** — `.env` on the server only, never the image. Multi-line value: a `.env` file is **not** a shell, so `"$(cat key.pem)"` there is stored as that literal text and the key is rejected at startup (measured). Write the PEM itself, in double quotes — `printf 'AUTH_PRIVATE_KEY="%s"\n' "$(cat authkey.pem)" >> .env` does it in one step. |
 | `AUTH_PRIVATE_KEY_PREVIOUS` | _(unset)_ | The previous key during a rotation, so a key change does not invalidate every user's configuration at once. Remove it after the overlap window. An unusable value switches the feature off rather than silently dropping the window. |
-| `AUTH_REGISTRY_PATH` | `/data/access-registry.json` | The allow-list of issued access ids — ids, user names and issue times, never a credential. Must point into the `wlo-access-registry` volume; anywhere else is read-only and the feature stays off with an error in the log. |
+| `AUTH_REGISTRY_PATH` | `/data/access-registry.json` | The allow-list of issued access ids — ids, user names and issue times, never a credential. Must point into the `access-registry` volume; anywhere else is read-only and the feature stays off with an error in the log. |
 | `PUBLIC_BASE_URL` | _(unset)_ | The public origin clients type in (`https://<host>`, no path). The OAuth discovery documents name it as their own endpoints. Unset = the `/.well-known/oauth-*` paths answer 404, unless `TRUST_PROXY=1` lets the origin be derived from the caller-supplied `Host` header. Set it explicitly; behind Caddy that is the same host the site block serves. |
 | `BIND_ADDR` | `127.0.0.1` | Host interface compose publishes on. Set `0.0.0.0` **only** with `TRUST_PROXY=0` for direct exposure. |
 | `HOST_PORT` | `3000` | Host-side port of the published mapping. |
@@ -87,7 +87,7 @@ the deployment-relevant ones:
 ### 3.1 The one thing to back up
 
 If personal access blocks are switched on, compose creates a named volume
-`wlo-access-registry` mounted at `/data`. It is the **only** writable path — the
+`access-registry` mounted at `/data`. It is the **only** writable path — the
 read-only root filesystem still covers everything else — and it holds the
 allow-list of issued access ids.
 
@@ -97,7 +97,7 @@ mean that losing the file silently makes every *revoked* block valid again.
 Inconvenient beats unsafe, but it does mean the volume belongs in your backup:
 
 ```bash
-docker run --rm -v wlo-access-registry:/data -v "$PWD:/backup" alpine \
+docker run --rm -v access-registry:/data -v "$PWD:/backup" alpine \
   cp /data/access-registry.json /backup/access-registry.json
 ```
 
@@ -206,11 +206,11 @@ meant to be lost on restart).
 
 ```bash
 # Tag every deploy so there is something to go back TO.
-docker build -t edusharing-mcp:$(git rev-parse --short HEAD) .
-docker tag edusharing-mcp:$(git rev-parse --short HEAD) edusharing-mcp:current
+docker build -t edu-sharing-mcp:$(git rev-parse --short HEAD) .
+docker tag edu-sharing-mcp:$(git rev-parse --short HEAD) edu-sharing-mcp:current
 
 # Roll back: point the tag at the previous build and restart.
-docker tag edusharing-mcp:<previous-sha> edusharing-mcp:current
+docker tag edu-sharing-mcp:<previous-sha> edu-sharing-mcp:current
 docker compose up -d
 curl -s https://mcp.example.org/health   # fingerprint should show the old hashes
 ```
@@ -264,7 +264,7 @@ command:
 
 ```bash
 docker run --rm -i -e REPOSITORY_URL=https://redaktion.openeduhub.net/edu-sharing \
-  edusharing-mcp:latest node dist/stdio.js
+  edu-sharing-mcp:latest node dist/stdio.js
 ```
 
 ## 8. Troubleshooting

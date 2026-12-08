@@ -1,4 +1,4 @@
-# WLO MCP Server
+# edu-sharing MCP Server
 
 > 🇩🇪 Deutsch · 🇬🇧 [English version](README.md)
 
@@ -1067,8 +1067,8 @@ unten). Ein Serverless-Deployment-Ziel gibt es nicht.
 ```bash
 docker compose up -d --build          # Build + Start im Hintergrund (empfohlen)
 # oder ohne Compose:
-docker build -t edusharing-mcp .
-docker run -p 3000:3000 edusharing-mcp        # prod default
+docker build -t edu-sharing-mcp .
+docker run -p 3000:3000 edu-sharing-mcp        # prod default
 # → http://localhost:3000/mcp  ·  /health  ·  /api/*  ·  /launcher.html
 ```
 

@@ -29,7 +29,7 @@
 #
 # HOSTINGER (Docker Manager → Compose from URL): this file is built for it.
 #   - No build here: the image is pulled from GHCR (built by
-#     .github/workflows/docker-publish.yml on every push to main). Hostinger
+#     .github/workflows/ci.yml on every push to main). Hostinger
 #     keeps only this file, the Dockerfile and `.env` in /docker/<app>/, so a
 #     `build: .` would fail on every redeploy. Local build:
 #       docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -41,7 +41,7 @@
 #     until REPOSITORY_URL is set in `.env` (the server refuses to guess one).
 
 services:
-  edusharing-mcp:
+  edu-sharing-mcp:
     image: "${IMAGE:-ghcr.io/janschachtschabel/edu-sharing-mcp:latest}"
     # Fetch the newest image on every (re)deploy from the Hostinger panel.
     pull_policy: always
@@ -55,13 +55,13 @@ services:
       - "${BIND_ADDR:-0.0.0.0}:${PORT:-3000}:${PORT:-3000}"
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=${TRAEFIK_NETWORK:-edusharing-mcp-web}"
-      - "traefik.http.routers.esmcp-${PORT:-3000}.rule=Host(`${DOMAIN:-}`) && PathPrefix(`${PATH_PREFIX:-/}`)"
-      - "traefik.http.routers.esmcp-${PORT:-3000}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
-      - "traefik.http.routers.esmcp-${PORT:-3000}.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
-      - "traefik.http.routers.esmcp-${PORT:-3000}.middlewares=esmcp-${PORT:-3000}-strip"
-      - "traefik.http.middlewares.esmcp-${PORT:-3000}-strip.stripprefix.prefixes=${PATH_PREFIX:-/}"
-      - "traefik.http.services.esmcp-${PORT:-3000}.loadbalancer.server.port=${PORT:-3000}"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-edu-sharing-mcp-web}"
+      - "traefik.http.routers.edu-sharing-mcp-${PORT:-3000}.rule=Host(`${DOMAIN:-}`) && PathPrefix(`${PATH_PREFIX:-/}`)"
+      - "traefik.http.routers.edu-sharing-mcp-${PORT:-3000}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.edu-sharing-mcp-${PORT:-3000}.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.edu-sharing-mcp-${PORT:-3000}.middlewares=edu-sharing-mcp-${PORT:-3000}-strip"
+      - "traefik.http.middlewares.edu-sharing-mcp-${PORT:-3000}-strip.stripprefix.prefixes=${PATH_PREFIX:-/}"
+      - "traefik.http.services.edu-sharing-mcp-${PORT:-3000}.loadbalancer.server.port=${PORT:-3000}"
     # ── DO NOT EDIT THIS BLOCK TO CONFIGURE THE SERVER ───────────────────────
     #
     # Every line below is a PASS-THROUGH, not a setting: `${VAR:-default}` takes
@@ -271,7 +271,7 @@ services:
     # POSITIVE list, so losing it invalidates every issued block and everyone
     # has to fetch a new one.
     volumes:
-      - wlo-access-registry:/data
+      - access-registry:/data
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -279,15 +279,15 @@ services:
     # Liveness is defined by the image (Dockerfile HEALTHCHECK → wget /health);
     # compose inherits it, so it is intentionally not duplicated here.
 
-# Named volume for the access-block allow-list. The name keeps its historical
-# `wlo-` prefix on purpose: renaming a volume creates an EMPTY one, which would
-# invalidate every issued access block on the next deploy.
-# Declared here because compose
+# Named volume for the access-block allow-list (compose prefixes it with the
+# project name, so every Hostinger app gets its own). Do not rename it once
+# blocks are issued: a renamed volume starts EMPTY, which invalidates every
+# issued access block on the next deploy. Declared here because compose
 # refuses to start a service referencing an undeclared named volume. Its contents
 # survive `docker compose down`, but NOT `down -v` — and losing it invalidates
 # every issued access block (the list is a positive list, by design).
 volumes:
-  wlo-access-registry:
+  access-registry:
 
 # Fixed network name instead of an `external: true` network: created if it is
 # missing, shared if it exists — a missing external network would abort the
@@ -295,4 +295,4 @@ volumes:
 # the container on this network.
 networks:
   default:
-    name: "${TRAEFIK_NETWORK:-edusharing-mcp-web}"
+    name: "${TRAEFIK_NETWORK:-edu-sharing-mcp-web}"

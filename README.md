@@ -1,4 +1,4 @@
-# WLO MCP Server
+# edu-sharing MCP Server
 
 > 🇬🇧 English (canonical) · 🇩🇪 [Deutsche Fassung](README.de.md)
 
@@ -26,7 +26,7 @@ happens, and read back afterwards — see [Curation](#curation-writing-to-wlo).
 `docker-compose.yml` in the repo root is built for the Hostinger Docker Manager
 (**Compose → Compose from URL**). It pulls the image
 `ghcr.io/janschachtschabel/edu-sharing-mcp:latest`, which
-`.github/workflows/docker-publish.yml` builds on every push to `main`. Hostinger's
+`.github/workflows/ci.yml` builds on every push to `main`. Hostinger's
 Traefik provides HTTPS.
 
 1. Once, after the first workflow run: GitHub → Packages → `edu-sharing-mcp` →
@@ -42,7 +42,7 @@ Traefik provides HTTPS.
    also reachable directly as `http://<VPS-IP>:<PORT>/mcp`.
 
 Diagnosis in the Docker Manager web console: `cat /docker/<app>/.build.log`,
-`docker logs <app>-edusharing-mcp-1`.
+`docker logs <app>-edu-sharing-mcp-1`.
 
 ## Table of contents
 
@@ -1048,8 +1048,8 @@ serverless deployment target.
 ```bash
 docker compose up -d --build          # build + run detached (recommended)
 # or, without compose:
-docker build -t edusharing-mcp .
-docker run -p 3000:3000 edusharing-mcp        # prod default
+docker build -t edu-sharing-mcp .
+docker run -p 3000:3000 edu-sharing-mcp        # prod default
 # → http://localhost:3000/mcp  ·  /health  ·  /api/*  ·  /launcher.html
 ```
 

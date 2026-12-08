@@ -1,6 +1,6 @@
 # Privacy Policy — WLO MCP Server
 
-This document describes what data the WLO MCP Server processes, why, and for how
+This document describes what data the edu-sharing MCP Server processes, why, and for how
 long. It is written to match the actual implementation and is intended as a
 baseline the deploying **operator** adapts and publishes. The operator that runs
 a deployment is the data controller and should add a contact address and their
