@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { updateNodeMetadata } from '../../../src/services/write/nodes.js';
+import { rejectedWriteIsOpen, setProperty, setPropertyWithStatus, updateNodeMetadata } from '../../../src/services/write/nodes.js';
 import { installFetchMock } from '../../fetchMock.js';
 import { wloTest } from '../../profile-scope.js';
 
@@ -235,4 +235,47 @@ test('nothing to write means no request at all', async () => {
   } finally {
     mock.restore();
   }
+});
+
+test('a failed field write carries the HTTP status the repository answered', async () => {
+  const mock = installFetchMock(() => ({ status: 403, json: {} }));
+  try {
+    const { statuses } = await updateNodeMetadata(NODE, { 'cclom:title': ['Neu'] }, { commit: false });
+    assert.equal(statuses[0]?.ok, false);
+    assert.equal(statuses[0]?.httpStatus, 403);
+    assert.match(statuses[0]?.detail ?? '', /^HTTP 403/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('a failed property-route write carries its status too', async () => {
+  const mock = installFetchMock(() => ({ status: 500, json: {} }));
+  try {
+    const { statuses } = await updateNodeMetadata(NODE, { 'ccm:oeh_collection_compendium_text': ['x'] }, { commit: false });
+    assert.equal(statuses[0]?.ok, false);
+    assert.equal(statuses[0]?.httpStatus, 500);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('setPropertyWithStatus: null on success, the detail and status on a refusal; setProperty keeps answering the detail alone', async () => {
+  const ok = installFetchMock(() => ({ json: {} }));
+  try { assert.equal(await setPropertyWithStatus(NODE, 'ccm:x', ['v']), null); } finally { ok.restore(); }
+  const refused = installFetchMock(() => ({ status: 409, json: {} }));
+  try {
+    const failure = await setPropertyWithStatus(NODE, 'ccm:x', ['v']);
+    assert.equal(failure?.httpStatus, 409);
+    assert.match(failure?.detail ?? '', /^HTTP 409/);
+    assert.match((await setProperty(NODE, 'ccm:x', ['v'])) ?? '', /^HTTP 409/);
+  } finally { refused.restore(); }
+});
+
+test('rejectedWriteIsOpen: only a refusal proves nothing landed', () => {
+  assert.equal(rejectedWriteIsOpen({ httpStatus: 403 }), false);
+  assert.equal(rejectedWriteIsOpen({ httpStatus: 404 }), false);
+  assert.equal(rejectedWriteIsOpen({ httpStatus: 429 }), true, '429 is no verdict');
+  assert.equal(rejectedWriteIsOpen({ httpStatus: 500 }), true, 'a 5xx may have landed');
+  assert.equal(rejectedWriteIsOpen({}), true, 'an unknown status is no proof');
 });

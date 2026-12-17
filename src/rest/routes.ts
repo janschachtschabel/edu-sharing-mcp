@@ -11,7 +11,7 @@
 
 import { log } from '../server/logger.js';
 import { parseRequestUrl } from '../server/request-url.js';
-import type { RestResult } from './result.js';
+import { failureResult, type RestResult } from './result.js';
 import { capabilitiesOf, type Capabilities } from '../server/capabilities.js';
 import { hasSkillCatalogue } from './skills.js';
 import {
@@ -98,8 +98,9 @@ export async function routeRestRequest(
     try {
       return await handleSearch(parsed.searchParams);
     } catch (err) {
-      log.error('rest handler error', { path, error: err instanceof Error ? err.message : String(err) });
-      return { status: 500, json: { error: 'Internal server error' } };
+      // The route, not the path: the path ends in the search term.
+      log.error('rest handler error', { path: `${SEARCH_PREFIX}…`, error: err instanceof Error ? err.message : String(err) });
+      return failureResult(err);
     }
   }
 
@@ -119,8 +120,8 @@ export async function routeRestRequest(
     try {
       return await handleSkillRaw(id);
     } catch (err) {
-      log.error('rest handler error', { path, error: err instanceof Error ? err.message : String(err) });
-      return { status: 500, json: { error: 'Internal server error' } };
+      log.error('rest handler error', { path: `${SKILL_PREFIX}…`, error: err instanceof Error ? err.message : String(err) });
+      return failureResult(err);
     }
   }
 
@@ -134,7 +135,7 @@ export async function routeRestRequest(
       path,
       error: err instanceof Error ? err.message : String(err),
     });
-    return { status: 500, json: { error: 'Internal server error' } };
+    return failureResult(err);
   }
 }
 

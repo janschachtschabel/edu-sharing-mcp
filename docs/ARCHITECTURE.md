@@ -65,7 +65,7 @@ line changes what a model sees first.
         │                        ↕ apps/*           ← the registration seam, widgets
    domain services       services/*                 ← algorithms, traversals, the write pipeline
         │
-   repository clients    wlo-*.ts · topic-page-api.ts · wikipedia-api.ts · text-extraction-api.ts
+   repository clients    repo/repo-*.ts · topic-page-api.ts · wikipedia-api.ts · text-extraction-api.ts
         │
    leaf utilities        formatter · text-* · vocabs* · node-* · url-safety · concurrency …
 ```
@@ -94,13 +94,13 @@ traversal a tool would otherwise inline belongs in `services/`
 | `src/server.ts` | the factory; the only place tools are assembled |
 | `src/stdio.ts`, `src/http.ts` | transports |
 | `src/server/http-app.ts`, `src/rest/*` | HTTP routing, REST endpoints, auth/OAuth pages |
-| `src/tools/<category>/*` (28 modules in 8 folders) | one module per tool group (`search`, `collections`, `nodes`, `topic-pages`, `skills`, `curation`, `external`, `system`); schema + rendering |
+| `src/tools/<category>/*` (48 modules in 9 folders) | one module per tool group (`search`, `collections`, `nodes`, `topic-pages`, `skills`, `curation`, `external`, `system`, `bapi`); schema + rendering |
 | `src/tools/<category>/*.texts.ts`, `src/tools/tool-text.ts`, `src/texts/tool-texts.ts` | the words every tool advertises, and how they are looked up (§5) |
 | `src/tools/shared.ts` | tool-layer helpers (`toolError`, `queryMetaContent`, `subjectRegistryText`) |
 | `src/tools/curation/curation-shared.ts` | `registerCurationTool` — the write gate every curation tool passes |
-| `src/services/*` (23 files) | search, traversal, skills, compendium, collection search |
-| `src/services/write/*` (15 files) | the shared write pipeline (§7) |
-| `src/auth/*` (13 files) | access blocks, OAuth 2.1, ticket exchange, identity |
+| `src/services/*` (34 files) | search, traversal, skills, compendium, collection search |
+| `src/services/write/*` (34 files) | the shared write pipeline (§7) |
+| `src/auth/*` (14 files) | access blocks, OAuth 2.1, ticket exchange, identity |
 | `src/apps/*` | the Apps-SDK seam: `register.ts`, `outputSchemas.ts`, `resources.ts`, `widgets/` |
 | `src/repo/repo-api.ts` | barrel over the edu-sharing client |
 | `src/repo/repo-fetch.ts` | **the credential boundary** — the only place a password is attached |
@@ -211,7 +211,7 @@ Where the algorithms live. Some that carry non-obvious rules:
 
 ## 7. The write pipeline
 
-Fourteen curation tools share one path. Every one of them is registered through
+The 23 curation tools (and the b-api flow tools, `tools/bapi/bapi-flows.ts`) share one path. Every one of them is registered through
 `registerCurationTool` (`tools/curation/curation-shared.ts`) — the single place that
 stamps the `oauth2` security scheme and runs the gate.
 
@@ -335,7 +335,7 @@ degrades gracefully when `dist-widgets/` is absent — tests and a build without
 npm test                 # two passes (WLO profile, then stock) — node:test via tsx
 npm test -- --profile=edu-sharing-default   # one pass only
 npm run test:coverage    # same, with the runner's coverage report
-npm run test:live        # tests/live/* — REAL repository, staging only
+npm run test:live        # tests/live/* — REAL repository, test hosts in LIVE_HOSTS only
 node --import tsx --import ./tests/test-env.mjs --test tests/ranking/reranker.test.ts  # a single file
 TEST_PROFILE=edu-sharing-default node --import tsx --import ./tests/test-env.mjs --test tests/ranking/reranker.test.ts
 ```
@@ -381,8 +381,8 @@ single-module tests and the shared helpers (`fetchMock.ts`, `netguard.mjs`,
 - **`tests/netguard.mjs`** — loaded by `npm test`, fails the run on any unmocked
   non-loopback fetch, so a test that forgets `installFetchMock` is caught instead
   of silently going upstream. A single-file run has no such guard.
-- **`tests/live/*`** — write-contract tests against a real repository, staging
-  only (enforced in the test file), needs the service credential, never part of
+- **`tests/live/*`** — write-contract tests against a real repository, test
+  instances only (the `LIVE_HOSTS` allow-list in `tests/live/guard.ts`: staging and the local backend), needs the service credential, never part of
   `npm test` or CI. It exists because the offline suite cannot prove the
   repository *accepts* what we send.
 
@@ -434,7 +434,7 @@ code — [`.env.example`](../.env.example) is the annotated template, and
 ## 13. Adding a tool
 
 1. Decide the module. A new tool usually belongs in an existing
-   `src/tools/<area>.ts`; a genuinely new responsibility gets its own file.
+   `src/tools/<category>/<module>.ts`; a genuinely new responsibility gets its own file.
 2. Put the algorithm in `services/`, not in the tool. The tool holds the schema
    and the rendering.
 3. Declare the output schema in `src/apps/outputSchemas.ts` — **every field**,

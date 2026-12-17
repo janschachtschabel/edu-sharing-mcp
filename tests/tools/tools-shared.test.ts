@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildSearchUrl,
+  codedErrorResult,
   isPlaceholderTitle,
   pickThemePageTitle,
   toolError,
@@ -69,4 +70,47 @@ test('toolError: stringifies non-Error throwables', () => {
     process.stderr.write = real;
   }
   assert.equal(result.content[0].text, 'Kontext: plain string failure');
+});
+
+/** Runs `fn` with stderr silenced; the error log line is not what these tests check. */
+function quiet<T>(fn: () => T): T {
+  const real = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (() => true) as any;
+  try { return fn(); } finally { process.stderr.write = real; }
+}
+
+test('toolError: the code is in structuredContent, and message is the text', () => {
+  const r = quiet(() => toolError('Kontext', new Error('ngsearch failed: 500 X')));
+  assert.deepEqual(r.structuredContent, { error: { code: 'upstream_error', message: 'Kontext: ngsearch failed: 500 X' } });
+});
+
+test('toolError: a busy repository says how long to wait, in the text and as retryAfter', () => {
+  const r = quiet(() => toolError('Kontext', new Error('ngsearch failed: 503 Service Unavailable retry-after=12')));
+  assert.equal(r.structuredContent.error.code, 'upstream_busy');
+  assert.equal(r.structuredContent.error['retryAfter'], 12);
+  assert.match(r.content[0]!.text, /ausgelastet\. Bitte in 12 s erneut versuchen\. \(ngsearch failed: 503/);
+  const estimated = quiet(() => toolError('Kontext', new Error('ngsearch failed: 503 X')));
+  assert.equal(estimated.structuredContent.error['retryAfter'], 10);
+});
+
+test('toolError: a timeout is named as one', () => {
+  const r = quiet(() => toolError('Kontext', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })));
+  assert.equal(r.structuredContent.error.code, 'timeout');
+  assert.match(r.content[0]!.text, /nicht rechtzeitig geantwortet/);
+});
+
+test('toolError: an accident of ours keeps its detail out of the answer', () => {
+  const r = quiet(() => toolError('Kontext', new TypeError("Cannot read properties of undefined (reading 'x')")));
+  assert.equal(r.structuredContent.error.code, 'internal_error');
+  assert.doesNotMatch(r.content[0]!.text, /Cannot read/);
+  assert.match(r.content[0]!.text, /Server-Protokoll/);
+  const network = quiet(() => toolError('Kontext', new TypeError('fetch failed')));
+  assert.equal(network.structuredContent.error.code, 'upstream_error', 'the network is not our mistake');
+});
+
+test('toolError and codedErrorResult in JSON mode: block 0 is the JSON of structuredContent', () => {
+  const r = quiet(() => toolError('Kontext', new Error('HTTP 404'), { json: true }));
+  assert.deepEqual(JSON.parse(r.content[0]!.text), r.structuredContent);
+  const c = codedErrorResult('invalid_input', 'Bitte x angeben.', { field: 'x' }, { json: true });
+  assert.deepEqual(JSON.parse(c.content[0]!.text), { error: { code: 'invalid_input', message: 'Bitte x angeben.', field: 'x' } });
 });

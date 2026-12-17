@@ -26,12 +26,12 @@
  * the AUTHORITY, never the status code.
  */
 
+import { logAccount } from '../server/log-privacy.js';
 import { createHash } from 'node:crypto';
 import { encodeAccessToken } from './access-token.js';
 import { proveLogin, type VerifyDeps } from './access-verify.js';
 import type { RepoCredential } from './credential.js';
 import { log } from '../server/logger.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 import { REPOSITORY_NAME } from '../server/server-identity.js';
 
 export type TicketExchangeOutcome =
@@ -136,7 +136,7 @@ export async function exchangeTicket(
   if (!deps.support.registry.has(jti)) {
     await deps.support.registry.add({ jti, label: identity.authority, iat, k: 'ticket' });
   }
-  log.info('ticket exchanged for an access block', { label: sanitizeText(identity.authority) });
+  log.info('ticket exchanged for an access block', { label: logAccount(identity.authority) });
 
   return {
     ok: true,

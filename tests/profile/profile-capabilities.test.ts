@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 
 import {
-  QUALITY_ASPECTS, collectionTextOf, collectionTextWriteProperty, loadProfile, parseProfile,
+  QUALITY_ASPECTS, collectionTextContent, collectionTextContentWriteProperty, collectionTextOf, collectionTextProperty, collectionTextWriteProperty, loadProfile, parseProfile,
   qualityAspects, skillMarker,
 } from '../../src/profile/profile.js';
 import { QUALITY_FINDING_FIELDS, QUALITY_SCALE_FIELDS, WRITABLE_FIELDS } from '../../src/services/write/fields.js';
@@ -51,6 +51,21 @@ test('the blocks parse, and a quality aspect the server does not know is refused
     /skills\.registryValue/);
 });
 
+test('collections.text names a content property, a legacy property, or both — never neither', () => {
+  const text = (t: object) => parseProfile({ ...minimal, collections: { text: t } }, '"test"');
+  assert.throws(() => text({ write: true }), /content|property/);
+  const contentOnly = text({ content: 'ccm:ai_compendium', write: true });
+  assert.equal(collectionTextContent(contentOnly), 'ccm:ai_compendium');
+  assert.equal(collectionTextProperty(contentOnly), undefined);
+  assert.equal(collectionTextContentWriteProperty(contentOnly), 'ccm:ai_compendium');
+  assert.equal(collectionTextWriteProperty(contentOnly), undefined);
+  assert.equal(collectionTextOf({ 'ccm:ai_compendium': ['x'] }, contentOnly), undefined, 'a content property is not in the bag');
+  const readOnly = text({ content: 'ccm:ai_compendium', property: 'ccm:collection_text', write: false });
+  assert.equal(collectionTextContentWriteProperty(readOnly), undefined);
+  assert.equal(collectionTextWriteProperty(readOnly), undefined);
+  assert.throws(() => text({ content: 'nicht gültig', write: true }), /content/);
+});
+
 test('the stock profile declares none of the blocks, the WLO profile all of them', () => {
   const stock = loadProfile('edu-sharing-default');
   assert.equal(stock.collections.text, undefined);
@@ -58,7 +73,9 @@ test('the stock profile declares none of the blocks, the WLO profile all of them
   assert.deepEqual(stock.quality, {});
 
   const wlo = loadProfile('wlo');
-  assert.deepEqual(wlo.collections.text, { property: 'ccm:oeh_collection_compendium_text', write: true });
+  assert.deepEqual(wlo.collections.text, {
+    content: 'ccm:ai_compendium', property: 'ccm:oeh_collection_compendium_text', write: true,
+  });
   assert.equal(wlo.skills?.property, 'ccm:oeh_extendedType');
   assert.notEqual(wlo.skills?.skillValue, wlo.skills?.registryValue, 'a registry is not a skill');
   assert.deepEqual(Object.keys(wlo.quality), [...QUALITY_ASPECTS]);

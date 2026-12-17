@@ -198,6 +198,9 @@ services:
       # Text extraction (optional external service). Unset → full text comes from
       # the repository's own /textContent only; the server logs that at startup.
       TEXT_EXTRACTION_URL: "${TEXT_EXTRACTION_URL:-}"
+      # b-api flows a person may start through this server (namespace/id,
+      # comma separated). Empty = the flow tools are not listed at all.
+      BAPI_FLOWS: "${BAPI_FLOWS:-}"
 
       # ── 5 — network and operation ───────────────────────────────────────────
       # Both already correct for the setup this file describes (behind a
@@ -209,6 +212,9 @@ services:
       # Derive the client IP from X-Forwarded-For (rightmost, proxy-appended hop)
       # for per-client rate limiting behind a proxy. Set 0 if directly exposed.
       TRUST_PROXY: "${TRUST_PROXY:-1}"
+      # Networks of the b-api's proxy whose X-Forwarded-For names the caller
+      # (comma-separated CIDRs). Only behind the b-api; unset = none.
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
       # The public address of this deployment, exactly as a client types it.
       # Required for the OAuth login flow: without it the OAuth paths answer 404,
       # unless TRUST_PROXY=1 lets the address be derived from the request's Host
@@ -237,6 +243,13 @@ services:
       # embedded widget puts a school behind one NAT). 0 disables; empty = the
       # code's default of 200.
       TICKET_CREDENTIAL_LIMIT: "${TICKET_CREDENTIAL_LIMIT:-}"
+      READY_PROBE_MS: "${READY_PROBE_MS:-}"
+      METRICS_TOKEN: "${METRICS_TOKEN:-}"
+      INTERNAL_PORT: "${INTERNAL_PORT:-}"
+      INTERNAL_BIND_ADDR: "${INTERNAL_BIND_ADDR:-}"
+      INTERNAL_PATHS_PUBLIC: "${INTERNAL_PATHS_PUBLIC:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-}"
+      LOG_PERSONAL_DATA: "${LOG_PERSONAL_DATA:-}"
       MAX_BODY_BYTES: "${MAX_BODY_BYTES:-}"
       FETCH_TIMEOUT_MS: "${FETCH_TIMEOUT_MS:-}"
       TEXT_TIMEOUT_MS: "${TEXT_TIMEOUT_MS:-}"
@@ -276,6 +289,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # A stop lets the work in hand finish (`src/server/shutdown.ts`, up to
+    # SHUTDOWN_GRACE_MS = 70 s for the slowest write), so Docker must wait
+    # LONGER before it sends SIGKILL — its default of 10 s would cut exactly the
+    # calls the drain exists for. The init process reaps zombies, so the stop
+    # does not depend on Node being PID 1.
+    init: true
+    stop_grace_period: 75s
     # Liveness is defined by the image (Dockerfile HEALTHCHECK → wget /health);
     # compose inherits it, so it is intentionally not duplicated here.
 

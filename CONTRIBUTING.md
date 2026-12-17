@@ -45,13 +45,13 @@ validation error from a connection error).
 
 - **Code identifiers** (variables, functions, types): English.
 - **Code comments** (`//`, `/* */`, JSDoc): **English.**
-- **User-facing product strings** — tool descriptions passed to `server.tool(...)`,
-  parameter `.describe(...)` texts, and runtime output (`Beschreibung:`,
+- **User-facing product strings** — tool descriptions and parameter descriptions
+  (kept in `src/tools/<category>/<module>.texts.ts`, read with `toolText` at registration), and runtime output (`Beschreibung:`,
   `Keine Sammlungen gefunden`, error messages) — are intentionally **German**:
   WLO is a German-language platform and these strings are seen by end users and
   the LLM. Do not translate them without a product decision.
 - Tool titles, descriptions and parameter descriptions are not written inline: they go
-  into `<module>.texts.ts` beside the tool module and are read with
+  into `src/tools/<category>/<module>.texts.ts` beside the tool module and are read with
   `toolText('<tool>.<field>')` when the tool is registered (see ARCHITECTURE §5, "Tool texts").
   Schemas and types stay in the module.
 - Domain proper nouns (`Sammlung`, `Themenseite`) may stay German inside English
@@ -73,8 +73,8 @@ validation error from a connection error).
 - Validate external input at trust boundaries (the tools' zod schemas).
 - URL-encode IDs before interpolating them into URLs (`encodeURIComponent`).
 - Route all upstream requests through `repoFetch` (enforces the timeout).
-- Log only via `src/logger.ts` (JSON to **stderr** — stdout belongs to the MCP
-  stdio framing).
+- Log only via `src/server/logger.ts` (JSON lines; **stdout** in HTTP mode, **stderr** under stdio, where
+  stdout belongs to the MCP protocol framing).
 
 ## Commits
 
@@ -85,8 +85,9 @@ validation error from a connection error).
 
 ## Environment variables
 
-Always document a new env variable in **both** `README.md` (table) **and**
-`.env.example`.
+Always document a new env variable in **both** `README.md` (table), `.env.example`, `docker-compose.yml` **and** the Helm chart
+(`deploy/helm/edusharing-mcp/`) — `tests/guards/helm-chart.test.ts` fails when a
+variable the compose file passes cannot be set in the chart.
 
 ## Dependencies
 

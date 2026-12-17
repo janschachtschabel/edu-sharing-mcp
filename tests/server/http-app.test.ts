@@ -15,6 +15,11 @@ import { createHttpRequestHandler } from '../../src/server/http-app.js';
 import type { HttpAppOptions } from '../../src/server/http-app.js';
 import { createDistinctValueLimiter, createRateLimiter } from '../../src/server/rate-limit.js';
 import { streamableHttpOptions } from '../../src/server/mcp-transport.js';
+import { resetReadinessForTest } from '../../src/services/upstream-readiness.js';
+import { installFetchMock } from '../fetchMock.js';
+
+/** Captured before any test installs a mock, so a test that fakes the REPOSITORY can still reach this server. */
+const localFetch = globalThis.fetch;
 
 function startServer(overrides: Partial<HttpAppOptions> = {}): Promise<{ server: http.Server; base: string }> {
   const handler = createHttpRequestHandler({
@@ -665,4 +670,114 @@ test('http dispatch: discovery is cross-origin readable, the authorize path is n
       );
     }
   } finally { await close(server); }
+});
+
+/**
+ * Two headers every answer carries, whichever branch wrote it: the declared
+ * Content-Type is authoritative (`nosniff`), and no URL of this server — some
+ * hold an access block or an OAuth request in view — is sent along as a
+ * referrer. Checked across branches that write their own headers, because the
+ * point of setting them once is that a branch cannot forget them.
+ */
+test('every answer carries nosniff and no-referrer, whichever branch wrote it', async () => {
+  const { server, base } = await startServer();
+  try {
+    const answers = [
+      await fetch(`${base}/health`),
+      await fetch(`${base}/mcp`),
+      await fetch(`${base}/no-such-path`),
+      await fetch(`${base}/`),
+      await fetch(`${base}/mcp`, { method: 'OPTIONS' }),
+      await fetch(`${base}/mcp`, { method: 'POST', body: '{not json', headers: { 'Content-Type': 'application/json' } }),
+    ];
+    for (const r of answers) {
+      await r.arrayBuffer();
+      assert.equal(r.headers.get('x-content-type-options'), 'nosniff', `${r.url} ${r.status}`);
+      assert.equal(r.headers.get('referrer-policy'), 'no-referrer', `${r.url} ${r.status}`);
+    }
+  } finally { await close(server); }
+});
+
+test('http dispatch: GET /ready → 200 while the repository answers, uncached', async () => {
+  resetReadinessForTest();
+  const mock = installFetchMock(() => ({ json: { nodes: [], pagination: { total: 0, from: 0, count: 0 } } }));
+  const { server, base } = await startServer();
+  try {
+    const r = await localFetch(`${base}/ready?x=1`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('retry-after'), null);
+    const body = await r.json() as { status: string; upstream: string };
+    assert.deepEqual([body.status, body.upstream], ['ready', 'ok']);
+  } finally { await close(server); mock.restore(); resetReadinessForTest(); }
+});
+
+test('http dispatch: GET /ready → 503 with Retry-After when the repository does not answer', async () => {
+  resetReadinessForTest();
+  const mock = installFetchMock(() => ({ status: 503, text: 'busy' }));
+  const { server, base } = await startServer();
+  try {
+    const r = await localFetch(`${base}/ready`);
+    assert.equal(r.status, 503);
+    const wait = Number(r.headers.get('retry-after'));
+    assert.ok(wait >= 1 && wait <= 30, `Retry-After ${wait} lies within the cache time`);
+    const body = await r.json() as { status: string; upstream: string; retryAfter: number };
+    assert.deepEqual([body.status, body.upstream, body.retryAfter], ['not_ready', 'unreachable', wait]);
+  } finally { await close(server); mock.restore(); resetReadinessForTest(); }
+});
+
+test('http dispatch: /ready spends no rate-limit budget, like /health', async () => {
+  resetReadinessForTest();
+  const mock = installFetchMock(() => ({ json: { nodes: [], pagination: { total: 0, from: 0, count: 0 } } }));
+  const { server, base } = await startServer({ rateLimiter: createRateLimiter(1), apiRateLimiter: createRateLimiter(1) });
+  try {
+    for (let i = 0; i < 3; i++) assert.equal((await localFetch(`${base}/ready`)).status, 200);
+  } finally { await close(server); mock.restore(); resetReadinessForTest(); }
+});
+
+test('every answer names its request id and trace id; a browser client may read both', async () => {
+  const { server, base } = await startServer();
+  try {
+    const traced = await fetch(`${base}/no-such-path`, {
+      headers: { 'X-B3-TraceId': '463ac35c9f6413ad48485a3953bb6124', 'X-B3-SpanId': 'a2fb4a1d1a96d312', 'X-Request-Id': 'chatbot-7f3a.42' },
+    });
+    await traced.text();
+    assert.equal(traced.status, 404);
+    assert.equal(traced.headers.get('x-trace-id'), '463ac35c9f6413ad48485a3953bb6124', 'the caller\'s trace');
+    assert.equal(traced.headers.get('x-request-id'), 'chatbot-7f3a.42', 'the caller\'s harmless id');
+
+    const a = await fetch(`${base}/health`);
+    const b = await fetch(`${base}/health`);
+    await a.text(); await b.text();
+    assert.match(a.headers.get('x-trace-id') ?? '', /^[0-9a-f]{32}$/, 'started here when the caller sent none');
+    assert.match(a.headers.get('x-request-id') ?? '', /^[a-f0-9]{16}$/);
+    assert.notEqual(a.headers.get('x-request-id'), b.headers.get('x-request-id'), 'one id per request');
+    assert.match(a.headers.get('access-control-expose-headers') ?? '', /\bX-Request-Id\b.*\bX-Trace-Id\b/);
+
+    const hostile = await fetch(`${base}/health`, { headers: { 'X-Request-Id': '{"level":"error"}' } });
+    await hostile.text();
+    assert.notEqual(hostile.headers.get('x-request-id'), '{"level":"error"}', 'the id goes into every log line');
+  } finally { await close(server); }
+});
+
+test('the MCP request line carries the id and trace the caller was answered with', async () => {
+  const { server, base } = await startServer();
+  const real = process.stderr.write.bind(process.stderr);
+  const lines: string[] = [];
+  process.stderr.write = ((chunk: unknown) => { lines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  let r: Response;
+  try {
+    r = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: INITIALIZE,
+    });
+    await r.text();
+  } finally { process.stderr.write = real; await close(server); }
+  const line = lines.flatMap(l => l.split('\n').filter(Boolean))
+    .flatMap(l => { try { return [JSON.parse(l) as Record<string, unknown>]; } catch { return []; } })
+    .find(l => l['message'] === 'mcp request');
+  assert.ok(line, lines.join(''));
+  assert.equal(line['req'], r!.headers.get('x-request-id'));
+  assert.equal(line['trace_id'], r!.headers.get('x-trace-id'));
 });

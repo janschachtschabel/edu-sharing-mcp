@@ -14,7 +14,7 @@ import type { SwimlanePayload } from '../../services/topic-page.js';
 import { findTopicPagesByQuery, resolveTopicPageSwimlanes } from '../../services/topic-page.js';
 import { oneLine } from '../../nodes/formatter.js';
 import { log } from '../../server/logger.js';
-import { subjectRegistryText, toolError } from '../shared.js';
+import { codedErrorResult, missingNotice, subjectRegistryText, toolError } from '../shared.js';
 import { registerMcpTool } from '../../apps/register.js';
 import { swimlanePayloadSchema } from '../../apps/outputSchemas.js';
 import { toolText } from '../tool-text.js';
@@ -60,11 +60,12 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
         const tg = params.targetGroup as TargetGroup | undefined;
         let collectionId = params.collectionId;
         let variantId = params.variantId;
+        let searchMissing: SwimlanePayload['missing'];
 
         if (!collectionId && !variantId) {
           if (!params.query?.trim()) {
             log.warn('get_topic_page_content called without query, collectionId or variantId');
-            return { content: [{ type: 'text' as const, text: 'Bitte query, collectionId oder variantId angeben.' }], isError: true };
+            return codedErrorResult('invalid_input', 'Bitte query, collectionId oder variantId angeben.', {}, { json: params.outputFormat === 'json' });
           }
           // One-step topic path: resolve the best Themenseite for the topic so
           // the swimlane widget triggers without a prior search_topic_pages
@@ -73,9 +74,10 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
           // the two nodes in parallel instead.
           // No match falls through to the empty-payload path below.
           const found = await findTopicPagesByQuery(params.query, { targetGroup: tg });
-          if (found.length) {
-            collectionId = found[0].collectionId ?? undefined;
-            variantId = found[0].variantId || undefined;
+          searchMissing = found.missing;
+          if (found.pages.length) {
+            collectionId = found.pages[0].collectionId ?? undefined;
+            variantId = found.pages[0].variantId || undefined;
           }
         }
 
@@ -100,6 +102,7 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
             swimlanesTotal: struct?.swimlanes.length ?? 0,
             swimlanes: [],
             ...(reason ? { reason } : {}),
+            ...(searchMissing ? { missing: searchMissing } : {}),
           };
           // Still worth answering: the caller named a collection, and whether it
           // has approved skills does not depend on its page having swimlanes.
@@ -121,7 +124,9 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
             ? 'Die Themenseite ist mit dieser Anmeldung nicht lesbar (node_not_readable) — ob sie Inhalte hat, sagt das nicht.'
             : reason === 'source_unreachable'
               ? 'Die Themenseite ist gerade nicht erreichbar (source_unreachable) — das sagt nichts über ihre Inhalte. Später erneut versuchen.'
-              : `Keine Themenseite mit Inhalten gefunden (${reason ?? 'unbekannt'}).`;
+              : searchMissing && reason === 'no_match'
+                ? `Zu "${oneLine(params.query ?? '')}" kam keine Themenseite zurück — die Suche ist aber unvollständig, das ist kein Befund. ${missingNotice(searchMissing)}`
+                : `Keine Themenseite mit Inhalten gefunden (${reason ?? 'unbekannt'}).`;
           return {
             content: [{ type: 'text' as const, text: emptyRegistry ? `${prose}\n\n${emptyRegistry}` : prose }],
             structuredContent: empty,
@@ -134,7 +139,8 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
         // swimlanes). It IS the structuredContent contract (widget + model) and
         // is therefore resolved in BOTH formats; markdown keeps its lightweight
         // structure text below. topicPageUrl provides the jump-off point.
-        const payload = await resolveTopicPageSwimlanes(struct, params.maxPerSwimlane ?? 3);
+        const resolved = await resolveTopicPageSwimlanes(struct, params.maxPerSwimlane ?? 3);
+        const payload: SwimlanePayload = searchMissing ? { ...resolved, missing: searchMissing } : resolved;
         // A Themenseite IS a collection, so its approved skills hang off the
         // COLLECTION id — never the variant, which is one rendering of it. In
         // json mode it stays its OWN content block: block 1 is pure JSON there,
@@ -182,12 +188,16 @@ export function registerTopicPageContentTool(server: McpServer, topicPageWidgetU
           // the shared registry renderer, so it is NOT oneLine'd again here.
           lines.push(...registryText.split('\n'));
         }
+        if (searchMissing) {
+          lines.push('');
+          lines.push(missingNotice(searchMissing));
+        }
         return {
           content: [{ type: 'text' as const, text: lines.join('\n') }],
           structuredContent: payload,
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf des Themenseiten-Inhalts', err);
+        return toolError('Fehler beim Abruf des Themenseiten-Inhalts', err, { json: params.outputFormat === 'json' });
       }
     },
   });

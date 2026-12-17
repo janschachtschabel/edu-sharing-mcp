@@ -13,7 +13,7 @@ import { enhancedSearch } from '../../ranking/reranker.js';
 import { formatNodes, oneLine, registryHintFor, renderToJson, renderToText } from '../../nodes/formatter.js';
 import type { LabeledCriterion } from '../../vocabs/filter-criteria.js';
 import { buildFilterCriteria, withDerivedResourceType, derivedResourceTypeNotice, filterByExactLicense, licenseFilterNotice, licensePagingNotice, pageSizeForLicense, formatUnresolvedHint } from '../../vocabs/filter-criteria.js';
-import { queryMetaContent, toolError, wikiResolutionNotice } from '../shared.js';
+import { missingNotice, queryMetaContent, toolError, wikiResolutionNotice } from '../shared.js';
 import { mapPool } from '../../server/concurrency.js';
 import { dedupeByUrl } from '../../ranking/result-dedupe.js';
 import { searchWithLicense } from '../../services/license-search.js';
@@ -236,7 +236,7 @@ export function registerContentSearchTools(server: McpServer, searchResultsWidge
           ...(Object.keys(inlinedPreviews).length ? { _meta: { 'wlo/previewData': inlinedPreviews } } : {}),
         };
       } catch (err) {
-        return toolError('Fehler bei der Inhaltssuche', err);
+        return toolError('Fehler bei der Inhaltssuche', err, { json: params.outputFormat === 'json' });
       }
     },
   });
@@ -435,8 +435,11 @@ export function registerContentSearchTools(server: McpServer, searchResultsWidge
           // Into block 0, right under the list it explains — the trailing
           // blocks never reach at least one measured client (2026-08-19).
           if (derivedNotice) md.push(derivedNotice); }
-        if (want.has('collections')) { md.push(`# Sammlungen (${envelope.collections.count})`);  md.push(renderToText(envelope.collections.results, undefined, noHint) || 'Keine Sammlungen gefunden.'); }
-        if (want.has('topicPages'))  { md.push(`# Themenseiten (${envelope.topicPages.count})`); md.push(renderToText(envelope.topicPages.results, undefined, noHint) || 'Keine Themenseiten gefunden.'); }
+        // An empty bucket whose leg failed is no "Keine … gefunden".
+        const unanswered = (part: string) => envelope.missing?.some(m => m.part === part);
+        const UNANSWERED = 'Nicht beantwortet — siehe Hinweis unten.';
+        if (want.has('collections')) { md.push(`# Sammlungen (${envelope.collections.count})`);  md.push(renderToText(envelope.collections.results, undefined, noHint) || (unanswered('collections') ? UNANSWERED : 'Keine Sammlungen gefunden.')); }
+        if (want.has('topicPages'))  { md.push(`# Themenseiten (${envelope.topicPages.count})`); md.push(renderToText(envelope.topicPages.results, undefined, noHint) || (unanswered('topicPages') ? UNANSWERED : 'Keine Themenseiten gefunden.')); }
         if (envelope.wikipedia) {
           // Quoted, not inlined: the extract is world-editable text landing
           // between our own `# Inhalte` / `# Sammlungen` headings, and a line
@@ -465,11 +468,15 @@ export function registerContentSearchTools(server: McpServer, searchResultsWidge
         if (registryUnchecked.length) {
           md.push(...registryHintFor(registryUnchecked).map(oneLine));
         }
+        // A bucket that failed reads as "Keine … gefunden" above; this line
+        // says which of those empties is no finding.
+        const missingLine = missingNotice(envelope.missing);
+        if (missingLine) md.push(missingLine);
         // `enriched`, not `envelope`: the derived-type field must reach
         // structuredContent in BOTH formats (the notice already sits in md).
         return { content: [{ type: 'text' as const, text: md.join('\n\n') }, ...hintBlock, ...licenceBlock, ...metas], structuredContent: enriched, ...previewMeta };
       } catch (err) {
-        return toolError('Fehler bei der kombinierten Suche', err);
+        return toolError('Fehler bei der kombinierten Suche', err, { json: params.outputFormat === 'json' });
       }
     },
   });

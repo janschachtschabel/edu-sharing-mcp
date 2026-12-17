@@ -25,6 +25,7 @@ import { buildChangeSet } from '../../services/write/change-set.js';
 import { updateNodeMetadata, readWriteBaseline } from '../../services/write/nodes.js';
 import { verifyWrite } from '../../services/write/verify.js';
 import { validateField } from '../../services/write/fields.js';
+import { activeTextProperty, isCollectionTextProperty, withVisibleText } from '../../services/write/collection-text.js';
 import { listSuggestions, setSuggestionStatus } from '../../services/write/suggestions.js';
 import { getNodeMetadata } from '../../repo/repo-node.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
@@ -37,6 +38,7 @@ import {
   unverifiedReply,
   desiredFromChangeSet,
   errorText,
+  writeFailedText,
   plainText,
   prependText,
   recordTitle,
@@ -78,14 +80,14 @@ async function handleDecide(params: Record<string, unknown>) {
 
   const found = (await listSuggestions(nodeId)).find(s => s.id === suggestionId);
   if (!found) {
-    return errorText(
+    return errorText('not_found',
       `Zu diesem Datensatz gibt es keinen Vorschlag mit der ID „${sanitizeText(suggestionId)}“. ` +
         'Die gültigen IDs liefert list_suggestions.',
     );
   }
 
   const node = await getNodeMetadata(nodeId);
-  if (!node) return errorText(`Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+  if (!node) return errorText('not_found', `Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
   const before = node.properties ?? {};
   const label = fieldLabel(found.propertyId);
   const title = recordTitle(before);
@@ -103,7 +105,7 @@ async function handleDecide(params: Record<string, unknown>) {
     if (refusal) return refusal;
 
     const failure = await setSuggestionStatus(nodeId, found.id, 'DECLINED');
-    if (failure) return errorText(`Die Ablehnung konnte nicht vermerkt werden: ${failure}`);
+    if (failure) return writeFailedText(`Die Ablehnung konnte nicht vermerkt werden: ${failure}`, failure);
     return plainText(`Vorschlag ${id} abgelehnt. Der Datensatz ist unverändert.`);
   }
 
@@ -111,9 +113,22 @@ async function handleDecide(params: Record<string, unknown>) {
   // property is not necessarily one we may write. Refused before the change set,
   // so nothing is half-done — and declining stays available, or the proposal
   // would be stuck on the list forever.
-  const checked = validateField(found.propertyId, found.value);
+  //
+  // The two ids of the collection text are one field: whichever a proposal
+  // names, the value goes where the repository keeps the text today.
+  let property = found.propertyId;
+  if (isCollectionTextProperty(property)) {
+    const active = await activeTextProperty();
+    if (!active) {
+      return errorText('rejected',
+        'Dieses Repository führt keinen Sammlungstext, der sich hier schreiben ließe. ' +
+          'Mit decision="decline" lässt sich der Vorschlag ablehnen.');
+    }
+    property = active;
+  }
+  const checked = validateField(property, found.value);
   if (!checked.ok) {
-    return errorText(
+    return errorText('rejected',
       `${checked.reason} Der Vorschlag wurde deshalb NICHT übernommen. ` +
         'Mit decision="decline" lässt er sich ablehnen.',
     );
@@ -128,14 +143,25 @@ async function handleDecide(params: Record<string, unknown>) {
   // overridden reference would find the wanted value already present, skip the
   // write, and mark the proposal accepted over a record that never received it.
   const baseline = await readWriteBaseline(node, nodeId);
-  if (!baseline.ok) return errorText(baseline.reason);
-  const { target, before: writeBefore } = baseline;
+  if (!baseline.ok) return errorText('upstream_error', baseline.reason);
+  const { target } = baseline;
+  let writeBefore = baseline.before;
+  if (isCollectionTextProperty(found.propertyId)) {
+    // The text a person sees today, which may sit in the other store.
+    const visible = await withVisibleText(target.targetId, writeBefore, property);
+    if (!visible.ok) {
+      return errorText('upstream_error',
+        `Der bisherige Sammlungstext ließ sich nicht lesen (${visible.unread}). Der Vorschlag bleibt offen — ` +
+          'ohne den heutigen Stand wäre die Vorschau eine Aussage über einen Text, den niemand gesehen hat.');
+    }
+    writeBefore = visible.before;
+  }
   // Title and id in one sentence have to belong to the SAME node. `title` above
   // is the requested node's, which is the right one for the decline path — here
   // the id is the target's, so the title has to come from the target too, or a
   // person confirms a sentence naming a title that record does not carry.
   const targetTitle = recordTitle(writeBefore);
-  const cs = buildChangeSet(target.targetId, 'content', writeBefore, { [found.propertyId]: checked.values }, {
+  const cs = buildChangeSet(target.targetId, 'content', writeBefore, { [property]: checked.values }, {
     action: `Nimmt den Vorschlag ${id} für „${label}“ an: der Wert wird in „${targetTitle}“ (${target.targetId}) ` +
       'geschrieben und der Vorschlag anschließend als angenommen vermerkt.',
     ...(target.redirected ? { redirectedFrom: target.requestedId } : {}),
@@ -147,8 +173,9 @@ async function handleDecide(params: Record<string, unknown>) {
   if (cs.changes.length === 0) {
     const failure = await setSuggestionStatus(nodeId, found.id, 'ACCEPTED');
     if (failure) {
-      return errorText(
+      return writeFailedText(
         `Der Wert stand bereits im Datensatz, der Vorschlag konnte aber nicht als angenommen vermerkt werden: ${failure}`,
+        failure,
       );
     }
     return plainText(`Der Wert stand bereits so im Datensatz. Vorschlag ${id} ist jetzt als angenommen vermerkt.`);

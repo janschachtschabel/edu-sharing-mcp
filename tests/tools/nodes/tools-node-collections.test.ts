@@ -122,6 +122,9 @@ test('a node that does not exist is a different answer from one in no collection
     });
     assert.match(toolText(res), /node_not_found/);
     assert.equal((res as { isError?: boolean }).isError, true);
+    const error = (res.structuredContent as { error: { code: string; reason: string } }).error;
+    assert.equal(error.code, 'not_found');
+    assert.equal(error.reason, 'node_not_found');
   } finally {
     await client.close();
     mock.restore();

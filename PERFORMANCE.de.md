@@ -47,7 +47,7 @@ getrennt (content/collections/topicPages).
 edu-sharing akzeptiert Feldauswahl NUR als **wiederholten** `propertyFilter=`-Param
 (Kommaliste → 0 Properties). Statt `-all-` (~59 Properties/Node) werden nur die
 real genutzten ~24 Felder angefordert (`DISPLAY_PROPS` / für Themenseiten
-`TOPIC_PAGE_PROPS` in `topic-page-api.ts`). Die `_DISPLAYNAME`-Label-Felder müssen
+`TOPIC_PAGE_PROPS` in `src/topic-page/topic-page-variant.ts`). Die `_DISPLAYNAME`-Label-Felder müssen
 explizit mitgelistet werden — kommen dann korrekt zurück (verifiziert).
 Behaltene „Extras“: `ccm:oeh_lrt(_DISPLAYNAME)`, `ccm:replicationsource(_DISPLAYNAME)`
 (= Bezugsquelle, z.B. Klexikon), `ccm:author_freetext`.
@@ -277,7 +277,7 @@ fragte, bekam alles und bezahlte alles.
 **Änderung.** Jede Antwort beginnt mit dem Inhaltsverzeichnis der Überschriften.
 Ohne `query` folgt der ganze Text mit je Hauptabschnitt gedeckelten Abschnitten,
 mit `query` nur die passenden Passagen, gewichtet über BM25
-(`src/text-bm25.ts`) und jede unter ihrem Überschriftenpfad.
+(`src/text/text-bm25.ts`) und jede unter ihrem Überschriftenpfad.
 
 | Aufruf auf dem längsten Text (65 250 Zeichen) | ausgeliefert | ms |
 |---|---|---|
@@ -300,12 +300,14 @@ erklärt — deshalb werden Absätze erst auf 200 Zeichen aufgesammelt); und ein
 ganzer Abschnitt ist zu grob (größter Eigentext: 16 317 Zeichen).
 
 **Bewusst unangetastet:** `GET /api/compendium` und das `includeCompendium`-Bündeln
-in `search_content` liefern weiterhin den Volltext — sie rufen
+in `search_all` liefern weiterhin den Volltext — sie rufen
 `getCompendiumTexts` direkt auf, und den hat diese Änderung nicht angefasst.
 
 ## Offenes Optimierungspotenzial
 
-### O7 — In-Process-Cache  *(NICHT umgesetzt)*
+### O7 — In-Process-Cache  *(für Suchergebnisse NICHT umgesetzt)*
+Nur der Skill-Registry-Cache (`src/services/skill-registry-cache.ts`) existiert heute;
+Suchergebnisse, Node-Metadaten und Vokabular sind weiterhin ungecacht.
 **Größter verbliebener Hebel.** Der Server läuft im Zielbetrieb **persistent**
 (Docker auf dem vServer), pro Request wird lediglich ein MCP-Server-Objekt
 erzeugt und wieder geschlossen — der Prozess selbst bleibt bestehen. Ein

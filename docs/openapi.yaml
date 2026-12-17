@@ -1,0 +1,1469 @@
+openapi: 3.1.0
+info:
+  title: edu-sharing MCP Server
+  version: 2.0.0
+  summary: Teaching material of an edu-sharing repository for AI assistants — over MCP and a small REST API.
+  description: |
+    Exposes the teaching material of the edu-sharing repository
+    "{{REPOSITORY_NAME}}" — search, collections, topic pages, node details,
+    curation — to AI assistants over the Model Context Protocol, plus a small
+    anonymous read-only REST API.
+
+    ---
+
+    Technical service name `edu-sharing-mcp` (`MCP_SERVER_NAME`). This
+    document lists the PUBLIC HTTP paths besides the MCP protocol itself.
+    `/health`, `/ready` and `/metrics` are infrastructure, not part of it:
+    they are for a platform's probes and scraper (`INTERNAL_PORT`; with
+    `INTERNAL_PATHS_PUBLIC=0` only there — `/health` stays on the public
+    port) and described in `docs/DEPLOYMENT.md`.
+
+    **This instance.** The file in the source tree describes the full surface.
+    `GET /openapi.yaml` delivers it cut to what THIS instance serves: a REST
+    route its metadata profile cannot back (`/api/compendium`,
+    `/api/wikipedia`, `/api/skills*`), a page its page directory does not
+    carry, and the access-block and OAuth endpoints when they are not set up
+    are left out — each of those would answer `404` here.
+
+    Read from the source (`src/server/http-app.ts` and `src/rest/*`).
+    `tests/rest/openapi.test.ts` pins the PATHS both ways and that every
+    `$ref` resolves; methods, parameters, status codes and schemas were read
+    from the code by hand and can drift.
+
+    The MCP tools are NOT described here — `tools/list` on `POST /mcp` is their
+    contract, and it, too, depends on the profile.
+
+    **Rules that hold for every path on the public port**
+
+    - Every response carries `X-Request-Id` (the caller's own when it is a
+      plain token of 8–64 characters, otherwise a new one) and `X-Trace-Id`
+      (the caller's B3 trace id from `b3` or `X-B3-TraceId`, otherwise the
+      one started for the request), plus `X-Content-Type-Options: nosniff`
+      and `Referrer-Policy: no-referrer`.
+    - `OPTIONS` on any path answers `204` with no body (the CORS preflight).
+    - A request target that cannot be parsed answers `400`.
+    - A path or method nothing owns answers `404`
+      `{"error": "Not found. Use POST /mcp"}`.
+    - A `429` from one of this server's limiters carries `Retry-After`
+      (seconds, the rest of the limiter's window) and repeats it as
+      `retryAfter` beside a `code` (`rate_limited` or `too_many_logins`) —
+      `docs/ERROR-CODES.md` §6.
+
+    **CORS.** Paths marked `x-cors: wildcard` send
+    `Access-Control-Allow-Origin: *`, `Allow-Methods: POST, GET, OPTIONS`,
+    `Allow-Headers: Content-Type, Accept, Mcp-Session-Id` and
+    `Expose-Headers: X-Request-Id, X-Trace-Id`. `Authorization` is
+    deliberately not an allowed header. Paths marked `x-cors: none` send no
+    CORS header at all: everything whose path starts with `/auth` and
+    `/oauth/authorize` (a credential is checked there, and the limiters count
+    per client address). `/auth/ticket` is the one exception (`x-cors:
+    wildcard`). The rule is a prefix match, so it also covers the static
+    files `/auth.css`, `/auth.js`, `/auth-revoke.js` and `/authorize.js`.
+
+    **Environment switches.** `x-requires-env` names the variable without
+    which a path does not exist (it then answers `404`, and the delivered
+    document leaves it out).
+
+    **Profile.** A dimension filter (`discipline`, `educationalContext`, …)
+    the profile cannot filter on is not refused but reported in the answer;
+    an unknown vocabulary value likewise. `docs/PROFILES.md`.
+servers:
+  - url: http://localhost:3000
+    description: Local server (`PORT`, default 3000)
+tags:
+  - name: mcp
+    description: The MCP endpoint (also `POST /`).
+  - name: rest
+    description: Public read-only REST layer (`/api/*`), anonymous, GET only.
+  - name: access-block
+    description: Access-block endpoints (`/auth*`).
+  - name: oauth
+    description: OAuth 2.1 surface and its discovery documents.
+  - name: pages
+    description: Static pages and their assets, from a fixed allow-list.
+paths:
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcpPost
+      summary: MCP endpoint (Streamable HTTP, stateless)
+      description: |
+        JSON-RPC 2.0 as defined by the Model Context Protocol
+        (https://modelcontextprotocol.io/specification). The tools, their
+        inputs and outputs are described by `tools/list`, not here.
+
+        Without `Authorization` the request is served anonymously (or with the
+        configured service account). The body is capped at `MAX_BODY_BYTES`
+        (default 4 MiB). Any other method on `/mcp` answers `405` with
+        `Allow: POST`.
+      x-cors: wildcard
+      security:
+        - {}
+        - accessBlock: []
+        - basic: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: One JSON-RPC message, or an array of them.
+      responses:
+        '200':
+          description: >-
+            JSON-RPC response — `application/json`, or `text/event-stream`
+            when the server runs with `MCP_SSE=1`. Status and content type are
+            the MCP SDK transport's; it can also answer other codes of its own
+            (for example `202` for a notification).
+        '400':
+          description: Body is not JSON.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: >-
+            A Bearer token was presented and cannot be used (invalid, revoked,
+            foreign). `WWW-Authenticate` carries the OAuth `resource_metadata`
+            pointer when the public origin is known. A request with NO
+            `Authorization` is never answered `401`.
+          headers:
+            WWW-Authenticate: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: Body exceeds `MAX_BODY_BYTES`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: >-
+            `RATE_LIMIT_RPM` per client address, or the distinct-login guard
+            (`AUTH_CREDENTIAL_LIMIT`; per address for `Basic`, per access id
+            for a block). The body is a JSON-RPC error (`error.code` -32029,
+            `error.data = {code, retryAfter}` with `code` `rate_limited` or
+            `too_many_logins`), not the REST shape.
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JsonRpcRefusal' }
+        '500':
+          description: Request handling failed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /:
+    post:
+      tags: [mcp]
+      operationId: mcpPostRoot
+      summary: MCP endpoint, same as `POST /mcp`
+      description: For clients that append no path. Identical to `POST /mcp` in every respect.
+      x-cors: wildcard
+      security:
+        - {}
+        - accessBlock: []
+        - basic: []
+      responses:
+        '200':
+          description: See `POST /mcp` (all its status codes apply).
+    get:
+      tags: [pages]
+      operationId: launcherRoot
+      summary: Prompt launcher page (`launcher.html`)
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/search:
+    get:
+      tags: [rest]
+      operationId: apiSearch
+      summary: Search content, collections and topic pages in one call
+      description: >-
+        A MISSING search term answers `200` with an empty guidance envelope
+        (`query: ""` plus `warnings`), not `400` — fetch layers that strip the
+        query string would otherwise hit a dead end. Integer parameters are
+        clamped into their range, never rejected; a non-numeric value falls
+        back to the default.
+      x-cors: wildcard
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Q'
+        - $ref: '#/components/parameters/QueryAlias'
+        - $ref: '#/components/parameters/SearchFormat'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/IncludeFacets'
+        - $ref: '#/components/parameters/EducationalContext'
+        - $ref: '#/components/parameters/Discipline'
+        - $ref: '#/components/parameters/LearningResourceType'
+        - $ref: '#/components/parameters/UserRole'
+        - $ref: '#/components/parameters/Publisher'
+        - $ref: '#/components/parameters/License'
+        - $ref: '#/components/parameters/MaxContent'
+        - $ref: '#/components/parameters/MaxCollections'
+        - $ref: '#/components/parameters/SkipCount'
+        - $ref: '#/components/parameters/Include'
+        - $ref: '#/components/parameters/IncludeCompendium'
+        - $ref: '#/components/parameters/IncludeTextContent'
+        - $ref: '#/components/parameters/IncludeWikipedia'
+        - $ref: '#/components/parameters/IncludeTopicPageContent'
+        - $ref: '#/components/parameters/MaxPerSwimlane'
+      responses:
+        '200': { $ref: '#/components/responses/SearchEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/search/{term}:
+    get:
+      tags: [rest]
+      operationId: apiSearchByPath
+      summary: Search with the term in the path
+      description: >-
+        The stripping-proof form of `/api/search`: the percent-decoded path
+        segment becomes `q` unless a non-empty `q` query parameter is present.
+        The segment is everything after `/api/search/`, slashes included
+        (`/api/search/a/b` searches for `a/b`). All other parameters as on
+        `/api/search`. A malformed percent escape answers `400`.
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: term
+          in: path
+          required: true
+          description: >-
+            The search term, percent-encoded — the whole rest of the path, so
+            it may contain slashes. At most 200 characters after trimming.
+          schema: { type: string, minLength: 1 }
+        - $ref: '#/components/parameters/Q'
+        - $ref: '#/components/parameters/SearchFormat'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/IncludeFacets'
+        - $ref: '#/components/parameters/EducationalContext'
+        - $ref: '#/components/parameters/Discipline'
+        - $ref: '#/components/parameters/LearningResourceType'
+        - $ref: '#/components/parameters/UserRole'
+        - $ref: '#/components/parameters/Publisher'
+        - $ref: '#/components/parameters/License'
+        - $ref: '#/components/parameters/MaxContent'
+        - $ref: '#/components/parameters/MaxCollections'
+        - $ref: '#/components/parameters/SkipCount'
+        - $ref: '#/components/parameters/Include'
+        - $ref: '#/components/parameters/IncludeCompendium'
+        - $ref: '#/components/parameters/IncludeTextContent'
+        - $ref: '#/components/parameters/IncludeWikipedia'
+        - $ref: '#/components/parameters/IncludeTopicPageContent'
+        - $ref: '#/components/parameters/MaxPerSwimlane'
+      responses:
+        '200': { $ref: '#/components/responses/SearchEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/collection:
+    get:
+      tags: [rest]
+      operationId: apiCollection
+      summary: List or search the direct contents of one collection
+      description: >-
+        With `q` or any filter the collection's direct file children are
+        matched locally (one bounded page, so the answer can be a sample —
+        see `truncated`); without either the children are listed.
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: nodeId
+          in: query
+          description: >-
+            The collection. Defaults to `SKILLS_COLLECTION_ID`; `400` when
+            neither is given.
+          schema: { type: string, maxLength: 50 }
+        - name: q
+          in: query
+          description: Optional search term (alias `query`).
+          schema: { type: string, maxLength: 200 }
+        - $ref: '#/components/parameters/QueryAlias'
+        - name: max
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/EducationalContext'
+        - $ref: '#/components/parameters/Discipline'
+        - $ref: '#/components/parameters/LearningResourceType'
+        - $ref: '#/components/parameters/UserRole'
+        - $ref: '#/components/parameters/Publisher'
+        - $ref: '#/components/parameters/License'
+      responses:
+        '200':
+          description: The collection's contents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [collectionId, query, total, results]
+                properties:
+                  collectionId: { type: string }
+                  query: { type: [string, 'null'] }
+                  total: { type: integer }
+                  truncated:
+                    description: Only on the local-matching branch — the page read was a sample.
+                    type: boolean
+                  collectionTotal:
+                    description: Only on the local-matching branch.
+                    type: integer
+                  licenseFilter:
+                    description: Only when `license` was given.
+                    type: object
+                    properties:
+                      checked: { type: integer }
+                      kept: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      description: >-
+                        `nodeId`, `title`, `description`,
+                        `learningResourceTypes`, `publisher`, `url`,
+                        `downloadUrl` — reduced to the requested `fields`.
+                      type: object
+                      additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: '`forbidden` — the repository refused to list the collection.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: '`not_found` — the repository knows no such collection.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/compendium:
+    get:
+      tags: [rest]
+      operationId: apiCompendium
+      summary: Collection texts of up to 25 collections
+      description: Only where the profile names a collection text (`collections.text`).
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: ids
+          in: query
+          description: >-
+            Comma-separated node ids — at least one, at most 25, each at most
+            50 characters. Takes precedence over `nodeId`.
+          schema: { type: string }
+        - name: nodeId
+          in: query
+          description: A single node id, used when `ids` is absent.
+          schema: { type: string, maxLength: 50 }
+      responses:
+        '200':
+          description: One entry per id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        nodeId: { type: string }
+                        title: { type: string }
+                        compendiumText: { type: [string, 'null'] }
+                      additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/topic-page:
+    get:
+      tags: [rest]
+      operationId: apiTopicPage
+      summary: Swimlanes of one topic page
+      description: >-
+        `collectionId` or `variantId` is required. When no variant or an empty
+        configuration is found the answer is still `200`, with
+        `swimlaneCount: 0`, `swimlanes: []` and a `reason`.
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: collectionId
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: variantId
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: targetGroup
+          in: query
+          schema: { type: string, enum: [teacher, learner, general] }
+        - $ref: '#/components/parameters/MaxPerSwimlane'
+      responses:
+        '200':
+          description: >-
+            The page. The keys listed are the ones the empty case writes; the
+            resolved case is produced by `resolveTopicPageSwimlanes` and is
+            not enumerated here.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  variantId: { type: string }
+                  collectionId: { type: [string, 'null'] }
+                  variantTitle: { type: string }
+                  collectionTitle: { type: string }
+                  description: { type: string }
+                  topicPageUrl: { type: [string, 'null'] }
+                  swimlaneCount: { type: integer }
+                  swimlanesTotal: { type: integer }
+                  swimlanes: { type: array, items: { type: object, additionalProperties: true } }
+                  reason: {}
+                additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/wikipedia:
+    get:
+      tags: [rest]
+      operationId: apiWikipedia
+      summary: Wikipedia summary for a term
+      description: Absent when the operator switched the encyclopedia lookup off (`DISABLED_TOOLS`).
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: The term (alias `query`). Required.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - $ref: '#/components/parameters/QueryAlias'
+        - name: lang
+          in: query
+          description: Language code, lower-cased before the check.
+          schema: { type: string, pattern: '^[a-z]{2,3}$', default: de }
+        - name: sections
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3, default: 1 }
+      responses:
+        '200':
+          description: The summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  title: { type: string }
+                  extract: { type: string }
+                  thumbnail: { type: string }
+                additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: >-
+            `not_found` — no article on the topic, or Wikipedia did not
+            answer (the two are not told apart).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/skills:
+    get:
+      tags: [rest]
+      operationId: apiSkills
+      summary: The instance's static REST instructions
+      description: >-
+        A catalogue shipped in the profile's page directory
+        (`skills/index.json`), not the repository's skill records — those are
+        the MCP tools `search_skill` / `get_skill`. Absent when the profile
+        ships none.
+      x-cors: wildcard
+      security: []
+      responses:
+        '200':
+          description: The catalogue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [skills]
+                properties:
+                  skills:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, description, path]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        description: { type: string }
+                        path: { type: string, description: '`/api/skills/<id>`' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /api/skills/{id}:
+    get:
+      tags: [rest]
+      operationId: apiSkillRaw
+      summary: Raw Markdown of one catalogue entry
+      x-cors: wildcard
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: An `id` from `/api/skills`, percent-encoded.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The file.
+          content:
+            text/markdown:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: '`not_found` — unknown id.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405': { $ref: '#/components/responses/UseGet' }
+        '429': { $ref: '#/components/responses/ApiRateLimited' }
+        '500': { $ref: '#/components/responses/ApiFailed' }
+  /auth/public-key:
+    get:
+      tags: [access-block]
+      operationId: authPublicKey
+      summary: The public key the access-block page encrypts with
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      responses:
+        '200':
+          description: The key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [publicKey]
+                properties:
+                  publicKey: { type: string, description: PEM }
+        '404': { $ref: '#/components/responses/FeatureOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/issue:
+    post:
+      tags: [access-block]
+      operationId: authIssue
+      summary: Verify a block's login and list its id
+      description: >-
+        The block is built in the browser (password encrypted against
+        `/auth/public-key`). The login is proven at the repository — by the
+        authority it reports, not by the status code — before the id is put
+        on the allow-list. A body over `MAX_BODY_BYTES`, unreadable, or
+        without `token` answers `400`.
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenBody' }
+      responses:
+        '200':
+          description: Listed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, label]
+                properties:
+                  ok: { const: true }
+                  label: { type: string }
+        '400': { $ref: '#/components/responses/LoginRefused' }
+        '404': { $ref: '#/components/responses/FeatureOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '415': { $ref: '#/components/responses/JsonRequired' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/revoke:
+    post:
+      tags: [access-block]
+      operationId: authRevoke
+      summary: Revoke one access block
+      description: >-
+        The block as `token` in a JSON body. `400` when it cannot be opened
+        with this server's key, else `200 {revoked}` — `revoked` is `false`
+        for an id that was not listed (the same status either way, so the
+        answer is no oracle for which ids exist).
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenBody' }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/FeatureOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '415': { $ref: '#/components/responses/JsonRequired' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [pages]
+      operationId: authRevokePage
+      summary: Revocation page (`auth-revoke.html`)
+      description: Served whether or not access blocks are configured.
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/revoke-all:
+    post:
+      tags: [access-block]
+      operationId: authRevokeAll
+      summary: Verify a login, then revoke every block of that account
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenBody' }
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, description: How many ids were struck. }
+        '400': { $ref: '#/components/responses/LoginRefused' }
+        '404': { $ref: '#/components/responses/FeatureOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '415': { $ref: '#/components/responses/JsonRequired' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/ticket:
+    post:
+      tags: [access-block]
+      operationId: authTicket
+      summary: Exchange an edu-sharing ticket for an access block
+      description: >-
+        For a widget embedded in an edu-sharing page that already knows who is
+        signed in. The ticket is proven at the repository and wrapped in an
+        access block; from then on nothing is special about it. Distinct
+        tickets per address are bounded by `TICKET_CREDENTIAL_LIMIT`. The one
+        path under `/auth*` that sends CORS headers.
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The block.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, block, authority]
+                properties:
+                  ok: { const: true }
+                  block: { type: string, description: Send as `Authorization` Bearer token. }
+                  authority: { type: string }
+                  displayName: { type: string }
+        '400':
+          description: >-
+            No ticket, or the ticket was refused — invalid, expired, or the
+            repository unreachable (deliberately not told apart).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/FeatureOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '415': { $ref: '#/components/responses/JsonRequired' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [oauth]
+      operationId: oauthServerMetadata
+      summary: RFC 8414 authorization-server metadata
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/ServerMetadata' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /.well-known/oauth-authorization-server/mcp:
+    get:
+      tags: [oauth]
+      operationId: oauthServerMetadataMcp
+      summary: Same document as `/.well-known/oauth-authorization-server`
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/ServerMetadata' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [oauth]
+      operationId: oauthResourceMetadata
+      summary: RFC 9728 protected-resource metadata
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/ResourceMetadata' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [oauth]
+      operationId: oauthResourceMetadataMcp
+      summary: Same document as `/.well-known/oauth-protected-resource`
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/ResourceMetadata' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /oauth/register:
+    post:
+      tags: [oauth]
+      operationId: oauthRegister
+      summary: Dynamic client registration (RFC 7591), open
+      description: >-
+        Public clients with PKCE only; no `client_secret` is issued. The
+        `client_id` carries its own content (encrypted), so nothing is stored.
+        The `Content-Type` is not checked — the body must parse as a JSON
+        object.
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                redirect_uris:
+                  description: Absolute https URLs (http only on localhost), no fragment.
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items: { type: string, format: uri }
+                client_name:
+                  description: Cut to 100 characters; `MCP-Client` when absent or empty.
+                  type: string
+              additionalProperties: true
+      responses:
+        '201':
+          description: 'Registered. `Cache-Control: no-store`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, client_name, redirect_uris, token_endpoint_auth_method, grant_types, response_types]
+                properties:
+                  client_id: { type: string }
+                  client_name: { type: string }
+                  redirect_uris: { type: array, items: { type: string } }
+                  token_endpoint_auth_method: { const: none }
+                  grant_types: { type: array, items: { const: authorization_code } }
+                  response_types: { type: array, items: { const: code } }
+        '400':
+          description: '`invalid_client_metadata` (body is no JSON object) or `invalid_redirect_uri`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '413':
+          description: '`invalid_client_metadata` — the body is too large.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /oauth/authorize:
+    get:
+      tags: [oauth]
+      operationId: oauthAuthorizeShow
+      summary: Check an authorization request, then show the consent page
+      description: >-
+        The request is checked before anyone is shown a password field, and a
+        refused one is answered with a page — never with a redirect. With
+        `Accept: application/json` the same URL answers what was recognised
+        (the consent page's own fetch).
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      parameters:
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: response_type, in: query, required: true, schema: { const: code } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+        - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
+        - { name: state, in: query, schema: { type: string } }
+        - name: Accept
+          in: header
+          description: Containing `application/json` selects the JSON answers.
+          schema: { type: string }
+      responses:
+        '200':
+          description: 'The consent page, or with `Accept: application/json` who is asking.'
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema:
+                type: object
+                required: [client_name, redirect_uri]
+                properties:
+                  client_name: { type: string }
+                  redirect_uri: { type: string }
+        '400':
+          description: 'The request was refused — a page, or `{error}` with `Accept: application/json`.'
+          content:
+            text/html:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [oauth]
+      operationId: oauthAuthorizeGrant
+      summary: Give consent — returns the redirect TARGET, not a redirect
+      description: >-
+        JSON only (`415` otherwise). The parameters are checked again. Either
+        `token` (an access block whose login is then proven at the repository)
+        or `anonymous: true` (a token that grants what a request without
+        `Authorization` grants).
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: none
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, redirect_uri, response_type, code_challenge, code_challenge_method]
+              properties:
+                client_id: { type: string }
+                redirect_uri: { type: string }
+                response_type: { const: code }
+                code_challenge: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                code_challenge_method: { const: S256 }
+                state: { type: string }
+                token: { type: string, description: The access block. Required unless `anonymous` is `true`. }
+                anonymous: { type: boolean }
+              additionalProperties: true
+      responses:
+        '200':
+          description: 'Where the page navigates next (carries `code` and `state`). `Cache-Control: no-store`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect]
+                properties:
+                  redirect: { type: string, format: uri }
+        '400': { $ref: '#/components/responses/LoginRefused' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '415': { $ref: '#/components/responses/JsonRequired' }
+        '429': { $ref: '#/components/responses/AuthRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /oauth/token:
+    post:
+      tags: [oauth]
+      operationId: oauthToken
+      summary: Exchange an authorization code for the access token
+      description: >-
+        The access token IS the access block, so one revocation ends both
+        ways in. No `refresh_token`, no `expires_in`. The code is spent by the
+        first attempt, whatever its outcome.
+      x-requires-env: AUTH_PRIVATE_KEY
+      x-cors: wildcard
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, code, client_id, redirect_uri, code_verifier]
+              properties:
+                grant_type: { const: authorization_code }
+                code: { type: string }
+                client_id: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string, minLength: 43, maxLength: 128 }
+      responses:
+        '200':
+          description: 'The token. `Cache-Control: no-store`, `Pragma: no-cache`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, scope]
+                properties:
+                  access_token: { type: string }
+                  token_type: { const: Bearer }
+                  scope: { $ref: '#/components/schemas/Scope' }
+        '400':
+          description: >-
+            `invalid_request` (no body, or too large), `unsupported_grant_type`
+            or `invalid_grant` (one text for every failed check).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '404': { $ref: '#/components/responses/OAuthOff' }
+        '405': { $ref: '#/components/responses/WrongMethod' }
+        '429': { $ref: '#/components/responses/ConnectorRateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /launcher.html:
+    get:
+      tags: [pages]
+      operationId: launcherPage
+      summary: Prompt launcher page
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /openapi.yaml:
+    get:
+      tags: [pages]
+      operationId: openapiDocument
+      summary: This document, cut to what this instance serves (`application/yaml`)
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /bookmarklet.md:
+    get:
+      tags: [pages]
+      operationId: bookmarklet
+      summary: Bookmarklet instructions (`text/markdown`), where the profile ships them
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /robots.txt:
+    get:
+      tags: [pages]
+      operationId: robots
+      summary: robots.txt (`text/plain`)
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /llms.txt:
+    get:
+      tags: [pages]
+      operationId: llmsTxt
+      summary: Self-description for AI fetchers (`text/plain`)
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth:
+    get:
+      tags: [pages]
+      operationId: authPage
+      summary: Access-block page (`auth.html`)
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth.html:
+    get:
+      tags: [pages]
+      operationId: authPageHtml
+      summary: Same page as `/auth`
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth-revoke.html:
+    get:
+      tags: [pages]
+      operationId: authRevokePageHtml
+      summary: Same page as `GET /auth/revoke`
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Html' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth.css:
+    get:
+      tags: [pages]
+      operationId: authCss
+      summary: Stylesheet of the access-block pages (`text/css`)
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth.js:
+    get:
+      tags: [pages]
+      operationId: authJs
+      summary: Script of the access-block page (`text/javascript`)
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth-revoke.js:
+    get:
+      tags: [pages]
+      operationId: authRevokeJs
+      summary: Script of the revocation page (`text/javascript`)
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /authorize.js:
+    get:
+      tags: [pages]
+      operationId: authorizeJs
+      summary: Script of the OAuth consent page (`text/javascript`)
+      x-cors: none
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /access-block.js:
+    get:
+      tags: [pages]
+      operationId: accessBlockJs
+      summary: Browser-side block encryption shared by the pages (`text/javascript`)
+      x-cors: wildcard
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Asset' }
+        '405': { $ref: '#/components/responses/PageMethod' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    accessBlock:
+      type: http
+      scheme: bearer
+      description: >-
+        A `wlo2.…` access block (the format's fixed prefix) — pasted from
+        `/auth`, obtained through OAuth (`/oauth/token`) or from
+        `/auth/ticket`. Revocable at `/auth/revoke`.
+    basic:
+      type: http
+      scheme: basic
+      description: The person's own repository login, forwarded to the repository only.
+  headers:
+    RetryAfter:
+      description: Seconds to wait — the rest of the refusing limiter's window, at least 1.
+      schema: { type: integer, minimum: 1 }
+    MetadataCache:
+      description: Both discovery documents may be cached for five minutes.
+      schema: { const: max-age=300 }
+  parameters:
+    Q:
+      name: q
+      in: query
+      description: The search term (alias `query`). Trimmed; at most 200 characters.
+      schema: { type: string, maxLength: 200 }
+    QueryAlias:
+      name: query
+      in: query
+      description: >-
+        Alias of `q`, read only when `q` is ABSENT. A `q` that is present
+        but empty (`?q=&query=x`) wins, and `query` is then ignored.
+      schema: { type: string, maxLength: 200 }
+    SearchFormat:
+      name: format
+      in: query
+      description: '`html` renders the same envelope as a self-contained page (`text/html`).'
+      schema: { type: string, enum: [html] }
+    Fields:
+      name: fields
+      in: query
+      description: >-
+        Comma-separated result fields to keep; `nodeId` is always kept.
+        Unknown names are ignored; `400` when none is valid.
+      schema: { type: string }
+    IncludeFacets:
+      name: includeFacets
+      in: query
+      schema: { $ref: '#/components/schemas/Flag' }
+    EducationalContext:
+      name: educationalContext
+      in: query
+      description: Vocabulary label or URI. An unknown value is reported in the answer, not refused.
+      schema: { type: string, maxLength: 100 }
+    Discipline:
+      name: discipline
+      in: query
+      schema: { type: string, maxLength: 100 }
+    LearningResourceType:
+      name: learningResourceType
+      in: query
+      schema: { type: string, maxLength: 100 }
+    UserRole:
+      name: userRole
+      in: query
+      schema: { type: string, maxLength: 100 }
+    Publisher:
+      name: publisher
+      in: query
+      schema: { type: string, maxLength: 100 }
+    License:
+      name: license
+      in: query
+      description: A licence key, or `OER` for the four open licences together.
+      schema: { type: string, maxLength: 100 }
+    MaxContent:
+      name: maxContent
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 25, default: 8 }
+    MaxCollections:
+      name: maxCollections
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 25, default: 5 }
+    SkipCount:
+      name: skipCount
+      in: query
+      schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+    Include:
+      name: include
+      in: query
+      description: >-
+        Comma-separated subset of `content`, `collections`, `topicPages`.
+        Unknown entries are ignored; absent or all-unknown means all three.
+      schema: { type: string }
+    IncludeCompendium:
+      name: includeCompendium
+      in: query
+      schema: { $ref: '#/components/schemas/Flag' }
+    IncludeTextContent:
+      name: includeTextContent
+      in: query
+      schema: { $ref: '#/components/schemas/Flag' }
+    IncludeWikipedia:
+      name: includeWikipedia
+      in: query
+      schema: { $ref: '#/components/schemas/Flag' }
+    IncludeTopicPageContent:
+      name: includeTopicPageContent
+      in: query
+      schema: { $ref: '#/components/schemas/Flag' }
+    MaxPerSwimlane:
+      name: maxPerSwimlane
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 10, default: 3 }
+  schemas:
+    Error:
+      description: >-
+        The REST error shape. Under `/api/*` a refusal carries `code`
+        (`invalid_input` on a `400`, `not_found`, `forbidden`); a failed
+        repository read answers `500` with the failure's code; a `429`
+        carries `code` and `retryAfter`. On `/auth*` and `/oauth/authorize`
+        `error` is a German sentence for a person.
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        code:
+          type: string
+          description: >-
+            `invalid_input`, `not_found`, `forbidden`, `timeout`,
+            `upstream_busy`, `upstream_error`, `internal_error`,
+            `rate_limited`, `too_many_logins` — `docs/ERROR-CODES.md`.
+        retryAfter: { type: integer, description: Seconds to wait. }
+    JsonRpcRefusal:
+      description: A 429 on the MCP endpoint, in the shape its clients parse.
+      type: object
+      required: [jsonrpc, id, error]
+      properties:
+        jsonrpc: { const: '2.0' }
+        id: { type: 'null' }
+        error:
+          type: object
+          required: [code, message, data]
+          properties:
+            code: { const: -32029 }
+            message: { type: string }
+            data:
+              type: object
+              required: [code, retryAfter]
+              properties:
+                code: { enum: [rate_limited, too_many_logins] }
+                retryAfter: { type: integer }
+    OAuthError:
+      description: RFC 6749 §5.2 / RFC 7591 §3.2.2 error.
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        error_description: { type: string }
+    Flag:
+      description: 'True for `1`, `true`, `yes`, `on` (case-insensitive); anything else is false.'
+      type: string
+    Scope:
+      description: The one scope the server issues, `wlo` — a historical token, it names no feature.
+      const: wlo
+    TokenBody:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, description: The access block. }
+    SearchEnvelope:
+      description: >-
+        Top-level keys as `handleSearch` writes them. With `fields` the result
+        items are reduced; the items themselves are not specified here.
+      type: object
+      required: [query, content, collections, topicPages]
+      properties:
+        query: { type: string }
+        content: { $ref: '#/components/schemas/SearchBucket' }
+        collections: { $ref: '#/components/schemas/SearchBucket' }
+        topicPages: { $ref: '#/components/schemas/SearchBucket' }
+        wikipedia: { type: object, additionalProperties: true }
+        warnings:
+          description: Sentences for the reader — a request without a term, a filter the profile cannot apply.
+          type: array
+          items: { type: string }
+        facets:
+          description: Only with `includeFacets` and when non-empty.
+          type: object
+          additionalProperties: true
+      additionalProperties: true
+    SearchBucket:
+      type: object
+      required: [total, count, results]
+      properties:
+        total: { type: integer }
+        count: { type: integer }
+        results:
+          type: array
+          items: { type: object, additionalProperties: true }
+      additionalProperties: true
+  responses:
+    ServerMetadata:
+      description: >-
+        RFC 8414 authorization-server metadata. `issuer` is the public origin
+        (`PUBLIC_BASE_URL`, else the `Host` header under `TRUST_PROXY`).
+      headers:
+        Cache-Control: { $ref: '#/components/headers/MetadataCache' }
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - issuer
+              - authorization_endpoint
+              - token_endpoint
+              - registration_endpoint
+              - response_types_supported
+              - grant_types_supported
+              - code_challenge_methods_supported
+              - token_endpoint_auth_methods_supported
+              - scopes_supported
+            properties:
+              issuer: { type: string, format: uri }
+              authorization_endpoint: { type: string, format: uri, description: '`<issuer>/oauth/authorize`' }
+              token_endpoint: { type: string, format: uri, description: '`<issuer>/oauth/token`' }
+              registration_endpoint: { type: string, format: uri, description: '`<issuer>/oauth/register`' }
+              response_types_supported: { type: array, items: { const: code } }
+              grant_types_supported: { type: array, items: { const: authorization_code } }
+              code_challenge_methods_supported: { type: array, items: { const: S256 } }
+              token_endpoint_auth_methods_supported: { type: array, items: { const: none } }
+              scopes_supported: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+    ResourceMetadata:
+      description: RFC 9728 protected-resource metadata.
+      headers:
+        Cache-Control: { $ref: '#/components/headers/MetadataCache' }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [resource, authorization_servers, scopes_supported, bearer_methods_supported]
+            properties:
+              resource: { type: string, format: uri, description: '`<issuer>/mcp`' }
+              authorization_servers: { type: array, items: { type: string, format: uri }, description: The issuer, alone. }
+              scopes_supported: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+              bearer_methods_supported: { type: array, items: { const: header } }
+    SearchEnvelope:
+      description: >-
+        The envelope — or, with `format=html`, the same content as a page.
+        `Cache-Control: no-store`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SearchEnvelope' }
+        text/html:
+          schema: { type: string }
+    BadRequest:
+      description: The request was refused; `error` says why.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    LoginRefused:
+      description: >-
+        No or unusable access block, or the login was not accepted — refused
+        and unreachable are deliberately the same answer.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UseGet:
+      description: Method not allowed — GET only (no `Allow` header under `/api/*`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PageMethod:
+      description: 'Method not allowed on a page — GET only, with `Allow: GET`.'
+      headers:
+        Allow: { schema: { const: GET } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    WrongMethod:
+      description: Method not allowed; `Allow` names the accepted one(s).
+      headers:
+        Allow: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    JsonRequired:
+      description: 'The body must be declared `Content-Type: application/json`.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    FeatureOff:
+      description: Access blocks are not issued on this server (`AUTH_PRIVATE_KEY` unset or the registry unreadable).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    OAuthOff:
+      description: >-
+        OAuth is not set up — no key material (`AUTH_PRIVATE_KEY`), or the
+        public origin is unknown (`PUBLIC_BASE_URL` unset and no
+        `TRUST_PROXY`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ApiRateLimited:
+      description: '`rate_limited` — `API_RATE_LIMIT_RPM` requests per minute and address (default 30).'
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    AuthRateLimited:
+      description: >-
+        `rate_limited` — the `/auth*` budget (`API_RATE_LIMIT_RPM` per minute
+        and address); on a path that checks a login also `too_many_logins`
+        (distinct logins per address in ten minutes).
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ConnectorRateLimited:
+      description: '`rate_limited` — the connector budget, `RATE_LIMIT_RPM` per minute and address.'
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ApiFailed:
+      description: >-
+        The repository could not answer, or this server failed. `code` says
+        which: `timeout`, `forbidden`, `not_found`, `upstream_busy` (with
+        `retryAfter`), `upstream_error`, or `internal_error` for a fault of
+        this server (no detail). The status stays `500`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Internal failure; the reason is in the server log only.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Html:
+      description: 'An HTML page with a Content-Security-Policy and `X-Content-Type-Options: nosniff`.'
+      content:
+        text/html:
+          schema: { type: string }
+    Asset:
+      description: 'The file, with the content type named in the summary and `X-Content-Type-Options: nosniff`.'
+      content:
+        '*/*':
+          schema: { type: string }

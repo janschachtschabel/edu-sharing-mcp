@@ -18,6 +18,7 @@
 import { BASE_URL } from '../../repo/repo-config.js';
 import { repoFetch } from '../../repo/repo-fetch.js';
 import { getNodeMetadata } from '../../repo/repo-node.js';
+import { readPropertyContent } from '../../repo/repo-node-text.js';
 import { log } from '../../server/logger.js';
 import type { ChangeSet } from './change-set.js';
 
@@ -35,7 +36,12 @@ export type FieldOutcome = 'stored' | 'dropped' | 'changed';
  */
 export type MutationOutcome =
   | { status: 'ok' }
-  | { status: 'failed'; detail: string }
+  /** `httpStatus` where the repository answered non-OK: a 4xx wrote nothing, a 5xx is no proof of that. */
+  | {
+      status: 'failed'; detail: string; httpStatus?: number;
+      /** Set where WE refused, before any request: the code a caller acts on. */
+      code?: string;
+    }
   | { status: 'not_visible'; detail: string }
   | { status: 'unverified'; detail: string };
 
@@ -84,6 +90,43 @@ function sameValues(a: string[], b: string[]): boolean {
 }
 
 /**
+ * A content text as the comparison sees it: without ONE trailing line break.
+ * Measured: the repository hands a text back byte for byte, so this is slack
+ * for a store that normalises its last line, not a licence to ignore other
+ * differences.
+ */
+const withoutFinalNewline = (text: string): string => text.replace(/\r?\n$/, '');
+
+/**
+ * The content texts of the change set's content-routed fields as they stand now,
+ * keyed by property. Throws when one cannot be read: a read-back that did not
+ * happen is no outcome (same rule as the record itself).
+ */
+async function readContentTexts(cs: ChangeSet): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const change of cs.changes.filter(c => c.route === 'content')) {
+    let read;
+    try {
+      read = await readPropertyContent(cs.nodeId, change.property);
+    } catch (err) {
+      throw new Error(
+        `Die Änderung an „${cs.nodeId}“ konnte nicht überprüft werden — der Text war zur Kontrolle nicht lesbar ` +
+          `(${err instanceof Error ? err.message : String(err)}). Ob sie gespeichert wurde, ist damit offen.`,
+        { cause: err },
+      );
+    }
+    if (read.text === undefined) {
+      throw new Error(
+        `Die Änderung an „${cs.nodeId}“ konnte nicht überprüft werden — der Text war zur Kontrolle nicht lesbar ` +
+          `(HTTP ${read.status}). Ob sie gespeichert wurde, ist damit offen; bitte den Datensatz direkt ansehen.`,
+      );
+    }
+    out.set(change.property, read.text);
+  }
+  return out;
+}
+
+/**
  * Re-read the node and classify every field of the change set.
  *
  * Throws when the node cannot be read: a write whose result is unknown must not
@@ -111,15 +154,21 @@ export async function verifyWrite(cs: ChangeSet): Promise<VerifyResult> {
   }
 
   const current = node.properties ?? {};
+  const contentTexts = await readContentTexts(cs);
   const outcomes: Record<string, FieldOutcome> = {};
 
   for (const change of cs.changes) {
-    const now = current[change.property] ?? [];
+    const isContent = change.route === 'content';
+    // A content text is not in the record's properties; it is read through its
+    // own endpoint, and an empty answer is "no text".
+    const stored = contentTexts.get(change.property);
+    const norm = (v: string[]) => (isContent ? v.map(withoutFinalNewline) : v);
+    const now = isContent ? (stored ? [stored] : []) : (current[change.property] ?? []);
     const after = change.after ?? [];
     const before = change.before ?? [];
-    if (sameValues(now, after)) {
+    if (sameValues(norm(now), norm(after))) {
       outcomes[change.property] = 'stored';
-    } else if (sameValues(now, before)) {
+    } else if (sameValues(norm(now), norm(before)) || (isContent && now.length === 0)) {
       outcomes[change.property] = 'dropped';
     } else {
       outcomes[change.property] = 'changed';

@@ -187,7 +187,7 @@ export async function createContentNode(
  * edu-sharing's standard workflow; WHO receives the record is the repository's
  * own configuration (`REVIEW_RECEIVER` in `repo-config.ts`).
  */
-const REVIEW_STATUS = '200_tocheck';
+export const REVIEW_STATUS = '200_tocheck';
 
 /**
  * What the record shows after a submission was sent.
@@ -203,7 +203,11 @@ export type SubmitOutcome =
   | { status: 'submitted'; receiver: string; workflowStatus: string }
   | { status: 'dropped' }
   | { status: 'unverified'; detail: string }
-  | { status: 'failed'; detail: string };
+  /**
+   * `httpStatus`: what the workflow PUT answered — a 4xx wrote nothing, a 5xx is
+   * no verdict. Absent where nothing was sent (no receiver configured).
+   */
+  | { status: 'failed'; detail: string; httpStatus?: number };
 
 /**
  * Hand a record to the editorial queue, then read the record back.
@@ -230,7 +234,7 @@ export async function submitForReview(
       }),
     },
   );
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
 
   const node = await getNodeMetadata(nodeId);
   if (!node) {

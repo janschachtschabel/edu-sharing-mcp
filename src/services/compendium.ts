@@ -1,7 +1,13 @@
 /**
- * services/compendium.ts – getCompendiumTexts:
- * Bulk retrieval of the FULL editorial compendium text
- * (`ccm:oeh_collection_compendium_text`) for one or more collection nodes.
+ * services/compendium.ts – a collection's editorial text, and its bulk retrieval.
+ *
+ * A collection's text lives in up to two stores: the content property of the
+ * profile (`collections.text.content`, read through the repository's
+ * property-content endpoint, where the instance has it) and the ordinary
+ * property (`collections.text.property`), which is the only store of an
+ * instance without the endpoint and the fallback while texts have not moved.
+ * `readCollectionText` is the ONE place that knows there are two; every reader
+ * of the text goes through it.
  *
  * Search hits carry only the `hasCompendium` signal (2026-08-20); this is the
  * bulk delivery path behind `includeCompendium` and `/api/compendium`, and it
@@ -10,10 +16,11 @@
  * bundling.
  */
 
-import { collectionTextOf } from '../profile/profile.js';
-import { DISPLAY_PROPS, isRefusalStatus, readNodeMetadata, type EduNode } from '../repo/repo-api.js';
+import { collectionTextContent, collectionTextOf } from '../profile/profile.js';
+import { DISPLAY_PROPS, isRefusalStatus, readNodeMetadata, readPropertyContent, type EduNode } from '../repo/repo-api.js';
 import { formatNode } from '../nodes/formatter.js';
 import { mapPool } from '../server/concurrency.js';
+import { contentStoreAvailable } from './repo-features.js';
 
 /**
  * Why a collection could not be read: `not_found` (404, or an answered read
@@ -22,10 +29,21 @@ import { mapPool } from '../server/concurrency.js';
  */
 export type CompendiumUnread = 'not_found' | 'forbidden' | 'unavailable';
 
+/** Which store a text was read from. */
+export type CollectionTextSource = 'content' | 'legacy';
+
+/** The answer of {@link readCollectionText}: the text and its store, or why nobody could say. */
+export type CollectionTextRead =
+  | { ok: true; text: string | null; source: CollectionTextSource | null }
+  /** `status`: what the repository answered, where it answered. */
+  | { ok: false; unread: CompendiumUnread; status?: number };
+
 export interface CompendiumEntry {
   nodeId: string;
   title: string;
   compendiumText: string | null;
+  /** The store the text came from; absent where there is none. */
+  source?: CollectionTextSource;
   /**
    * Set when the collection could not be READ, with the reason. `compendiumText:
    * null` alone then says nothing: "no compendium text" is a statement about a
@@ -40,6 +58,36 @@ const COMPENDIUM_POOL = 8;
 function unreadOf(status: number): CompendiumUnread {
   if (status === 404 || (status >= 200 && status < 300)) return 'not_found';
   return isRefusalStatus(status) ? 'forbidden' : 'unavailable';
+}
+
+/**
+ * A collection's text: the content store where the profile names one and the
+ * repository has it, else (or while that store is empty) the ordinary property
+ * out of `props`, the property bag the caller has read.
+ *
+ * A content read that fails is `unread`, never "no text": the endpoint answers
+ * a missing text with 200 and an empty body, so any other answer says we did
+ * not look, and a legacy text beside it must not be offered as the answer to a
+ * question the preferred store could not be asked.
+ *
+ * Never throws: a lost connection is `unavailable` like any other outage.
+ */
+export async function readCollectionText(
+  nodeId: string,
+  props?: Record<string, string[]>,
+): Promise<CollectionTextRead> {
+  const contentProperty = collectionTextContent();
+  if (contentProperty && await contentStoreAvailable()) {
+    try {
+      const { status, text } = await readPropertyContent(nodeId, contentProperty);
+      if (text === undefined) return { ok: false, unread: unreadOf(status), status };
+      if (text.trim().length > 0) return { ok: true, text, source: 'content' };
+    } catch {
+      return { ok: false, unread: 'unavailable' };
+    }
+  }
+  const legacy = collectionTextOf(props);
+  return legacy ? { ok: true, text: legacy, source: 'legacy' } : { ok: true, text: null, source: null };
 }
 
 export async function getCompendiumTexts(nodeIds: string[]): Promise<CompendiumEntry[]> {
@@ -58,24 +106,20 @@ export async function getCompendiumTexts(nodeIds: string[]): Promise<CompendiumE
   // from one that was refused or behind an outage. One entry per REQUESTED id,
   // order preserved; a node that did not load yields a null-text entry that
   // says why, rather than vanishing.
-  const reads = await mapPool(nodeIds, COMPENDIUM_POOL, async (id): Promise<EduNode | CompendiumUnread> => {
+  const reads = await mapPool(nodeIds, COMPENDIUM_POOL, async (id): Promise<CompendiumEntry> => {
+    let node: EduNode | undefined;
     try {
-      const { node, status } = await readNodeMetadata(id, DISPLAY_PROPS);
-      return node ?? unreadOf(status);
+      const read = await readNodeMetadata(id, DISPLAY_PROPS);
+      if (!read.node) return { nodeId: id, title: '', compendiumText: null, unread: unreadOf(read.status) };
+      node = read.node;
     } catch {
-      return 'unavailable';
+      return { nodeId: id, title: '', compendiumText: null, unread: 'unavailable' };
     }
+    const title = formatNode(node).title;
+    const text = await readCollectionText(id, node.properties);
+    if (!text.ok) return { nodeId: id, title, compendiumText: null, unread: text.unread };
+    return { nodeId: id, title, compendiumText: text.text, ...(text.source ? { source: text.source } : {}) };
   });
 
-  return nodeIds.map((id, i) => {
-    const node = reads[i] ?? 'unavailable';
-    if (typeof node === 'string') return { nodeId: id, title: '', compendiumText: null, unread: node };
-    // The property directly, not FormattedNode: since 2026-08-20 `formatNode`
-    // carries only the `hasCompendium` signal — this service IS the delivery
-    // path the signal points at, so it must not read through the type that
-    // deliberately dropped the text (found by the gap-fill test the moment the
-    // drop landed: the tool would have answered null for every collection).
-    const text = collectionTextOf(node.properties);
-    return { nodeId: id, title: formatNode(node).title, compendiumText: text ?? null };
-  });
+  return nodeIds.map((id, i) => reads[i] ?? { nodeId: id, title: '', compendiumText: null, unread: 'unavailable' });
 }

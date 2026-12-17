@@ -12,14 +12,14 @@
 
 /** Every curation tool. A new one belongs here, or the checks skip it. */
 export const CURATION_TOOLS: readonly string[] = [
-  'update_content', 'create_content', 'submit_content',
-  'create_collection', 'rename_collection',
-  'add_to_collection', 'remove_from_collection',
+  'update_content', 'update_contents', 'create_content', 'submit_content', 'submit_contents', 'attach_fulltext', 'attach_fulltexts',
+  'create_collection', 'rename_collection', 'create_collection_tree',
+  'add_to_collection', 'add_to_collections', 'remove_from_collection', 'remove_from_collections',
   'update_collection_text',
   'set_topic_page',
   // Reading proposals is gated too: they are curation workflow, not public data.
   'suggest_metadata', 'list_suggestions', 'decide_suggestion',
-  'delete_content', 'delete_collection',
+  'delete_content', 'delete_collection', 'delete_collections', 'delete_own_content',
 ];
 
 /**

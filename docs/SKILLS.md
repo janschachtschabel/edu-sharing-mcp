@@ -7,8 +7,9 @@ A **skill** is a reusable instruction document (`SKILL.md`) that an AI applies t
 a task. In WLO a skill is one `ccm:io` record: its metadata says what the skill
 is for, and its **attached file** is the instruction Markdown.
 
-Two MCP tools read them (`search_skill` → `get_skill`, or the single
-`get_skill_for_task`; see [TOOLS.md](TOOLS.md)). This document is for whoever
+Three MCP tools read them (`search_skill` → `get_skill`, or the single
+`get_skill_for_task`; and `get_skill_registry` for a collection's approval list,
+see below; see [TOOLS.md](TOOLS.md)). This document is for whoever
 curates the content — what the server needs to find a skill, and why.
 
 ## The record
@@ -88,8 +89,10 @@ de-duplicated by `ccm:original`, and when both the original and a reference to i
 are in range, the original is the one offered. Every result carries `originalId`
 next to `nodeId`, and the Markdown listing marks a reference as such.
 
-That distinction matters twice over: only the original may be **written** to
-(writes to a reference are discarded silently, with a 200), and only the original
+That distinction matters twice over: the original is the record that is **written** to
+(a metadata write sent to a reference is stored on the reference as a silent
+override and never reaches the original; the write tools therefore redirect to
+the original and say so in the preview), and only the original
 resolves the companion files without a second lookup.
 
 ## The collection structure

@@ -55,7 +55,7 @@ export function registerCurationTopicPageTool(server: McpServer, challenge: Writ
         requireWrite();
 
         const planned = await planRenderedVariant(collectionId, variantId);
-        if (!planned.ok) return errorText(planned.reason);
+        if (!planned.ok) return errorText(planned.code, planned.reason);
         const plan = planned.plan;
 
         const cs = buildChangeSet(plan.folderId, 'topic-page', {}, {}, { action: describe(plan) });

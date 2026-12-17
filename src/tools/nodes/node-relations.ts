@@ -13,7 +13,8 @@ import { getNodeCollections } from '../../services/node-collections.js';
 import { oneLine, renderToText } from '../../nodes/formatter.js';
 import { ensureRegistries } from '../../services/skill-registry-cache.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
-import { nodeLookupMiss, subjectRegistryText, toolError } from '../shared.js';
+import { codedErrorResult, nodeLookupMiss, subjectRegistryText, toolError } from '../shared.js';
+import { statusFailureCode } from '../../services/failure-code.js';
 import { registerMcpTool } from '../../apps/register.js';
 import { nodeListSchema } from '../../apps/outputSchemas.js';
 import { toolText } from '../tool-text.js';
@@ -61,7 +62,7 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
           // The sentence follows the STATUS: only a 404 is "nicht gefunden".
           return {
             content: [{ type: 'text' as const, text: nodeLookupMiss(params.nodeId, related.seedStatus) }],
-            structuredContent: { total: 0, count: 0, results: [] },
+            structuredContent: { total: 0, count: 0, results: [], missing: [{ part: 'seed', code: statusFailureCode(related.seedStatus) }] },
           };
         }
         // Siblings are extra context for the model; the widget shows the
@@ -72,6 +73,7 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
           results: related.results,
           ...(related.siblingsRefused ? { siblingsRefused: true as const } : {}),
           ...(related.siblingsUnread ? { siblingsUnread: true as const } : {}),
+          ...(related.missing ? { missing: related.missing } : {}),
         };
 
         // The one collection this tool touches — the seed itself when that is a
@@ -122,7 +124,7 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
           structuredContent,
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf verwandter Inhalte', err);
+        return toolError('Fehler beim Abruf verwandter Inhalte', err, { json: params.outputFormat === 'json' });
       }
     },
   });
@@ -166,7 +168,7 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
         const path = oneLine(crumb.map(c => c.title).join(' › '));
         return { content: [{ type: 'text' as const, text: path }] };
       } catch (err) {
-        return toolError('Fehler beim Abruf des Breadcrumb-Pfads', err);
+        return toolError('Fehler beim Abruf des Breadcrumb-Pfads', err, { json: params.outputFormat === 'json' });
       }
     },
   );
@@ -190,16 +192,8 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
         if (!result) {
           // Named, not just empty: "there is no such record" and "this record is
           // in no collection" lead to different answers for the person asking.
-          const payload = { nodeId: params.nodeId, count: 0, collections: [], reason: 'node_not_found' };
-          return {
-            content: [{
-              type: 'text' as const,
-              text: (params.outputFormat ?? 'markdown') === 'json'
-                ? JSON.stringify(payload)
-                : `Kein Knoten mit der ID ${sanitizeText(params.nodeId)} gefunden (reason: node_not_found).`,
-            }],
-            isError: true,
-          };
+          return codedErrorResult('not_found', `Kein Knoten mit der ID ${sanitizeText(params.nodeId)} gefunden.`,
+            { nodeId: params.nodeId, reason: 'node_not_found' }, { json: params.outputFormat === 'json' });
         }
 
         // Before EITHER format renders: the attachment sat after the JSON
@@ -232,7 +226,7 @@ export function registerNodeRelationTools(server: McpServer, searchResultsWidget
         }
         return { content: [{ type: 'text' as const, text: `${heading}\n\n${renderToText(result.collections)}` }] };
       } catch (err) {
-        return toolError('Die Sammlungen zu diesem Material konnten nicht ermittelt werden', err);
+        return toolError('Die Sammlungen zu diesem Material konnten nicht ermittelt werden', err, { json: params.outputFormat === 'json' });
       }
     },
   });

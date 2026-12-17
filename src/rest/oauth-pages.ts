@@ -31,6 +31,8 @@
  * registered.
  */
 
+import { logTerm } from '../server/log-privacy.js';
+import { germanRetryMessage, refuseRateLimited } from './rate-limited.js';
 import { currentAccessSupport } from '../auth/credential.js';
 import type { AuthKeys } from '../auth/access-token.js';
 import {
@@ -79,6 +81,11 @@ const ROUTES: Record<string, readonly ('GET' | 'POST')[]> = {
   [AUTHORIZE_PATH]: ['GET', 'POST'],
   [TOKEN_PATH]: ['POST'],
 };
+
+/** Whether `path` is one of the OAuth paths above (answered only with access blocks AND a known issuer). */
+export function isOAuthPath(path: string): boolean {
+  return Object.hasOwn(ROUTES, path);
+}
 
 /** Shown on the consent screen when a client registers without a name. */
 const FALLBACK_CLIENT_NAME = 'MCP-Client';
@@ -131,8 +138,8 @@ async function route(req: OAuthReq, res: OAuthRes, deps: OAuthEndpointDeps): Pro
     ? deps.authorizeRateLimiter
     : deps.connectorRateLimiter;
   if (limiter.check(deps.ip, Date.now())) {
-    return send(res, 429, { error: 'Zu viele Anfragen. Bitte in einer Minute erneut versuchen.' },
-      { 'Retry-After': '60' });
+    return refuseRateLimited(res, limiter, deps.ip, parsed.pathname === AUTHORIZE_PATH ? 'oauth-authorize' : 'oauth',
+      { shape: 'rest', message: germanRetryMessage });
   }
 
   const document = DISCOVERY[parsed.pathname];
@@ -195,7 +202,7 @@ async function registerClient(
     || FALLBACK_CLIENT_NAME;
 
   const clientId = encodeClientId({ redirectUris: uris, name }, keys);
-  log.info('oauth client registered', { name, redirectUris: uris.length });
+  log.info('oauth client registered', { clientName: logTerm(name), redirectUris: uris.length });
 
   // No `client_secret`: public clients with PKCE only. There is nowhere to keep
   // a secret anyway — see `auth/oauth-clients.ts` on why the id is self-contained.

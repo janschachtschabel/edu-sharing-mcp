@@ -12,6 +12,9 @@
 import { log } from '../server/logger.js';
 import { currentCredential } from '../auth/credential.js';
 import { REPOSITORY_URL, FETCH_TIMEOUT_MS } from './repo-config.js';
+import { withNetworkCause } from './upstream-error.js';
+import { outgoingTraceHeaders } from '../server/request-id.js';
+import { count, METRIC_PREFIX, observe } from '../server/metrics.js';
 
 export const HEADERS = {
   'Accept': 'application/json',
@@ -24,10 +27,26 @@ export const HEADERS = {
  * caller-supplied ``signal`` is respected as-is; otherwise a
  * ``FETCH_TIMEOUT_MS`` abort signal is attached.
  */
-export function repoFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function repoFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const signal = init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS);
-  const headers = withCredential(url, init.headers);
-  return fetch(url, { ...init, headers, signal });
+  const headers = withTrace(url, withCredential(url, init.headers));
+  // Only the repository is counted: the metric describes ITS load and answers.
+  const counted = isRepositoryUrl(url);
+  const startedAt = Date.now();
+  try {
+    const res = await fetch(url, { ...init, headers, signal });
+    if (counted) timed(`${Math.floor(res.status / 100)}xx`, startedAt);
+    return res;
+  } catch (err) {
+    if (counted) timed('error', startedAt);
+    throw withNetworkCause(err);
+  }
+}
+
+/** One repository call: counted, and timed until its headers were in (or it failed). */
+function timed(outcome: string, startedAt: number): void {
+  count(`${METRIC_PREFIX}upstream_requests_total`, { outcome });
+  observe(`${METRIC_PREFIX}upstream_duration_seconds`, { outcome }, (Date.now() - startedAt) / 1000);
 }
 
 /**
@@ -61,6 +80,21 @@ function withCredential(url: string, headers: HeadersInit | undefined): HeadersI
   const merged = new Headers(headers ?? {});
   if (merged.has('authorization')) return headers;
   merged.set('Authorization', cred.header);
+  return merged;
+}
+
+/**
+ * Hand the request's trace on to the repository — and ONLY to it, on the same
+ * boundary as the credential: a trace id is a correlation handle into our
+ * caller's systems, nothing a third-party host needs. A header the caller of
+ * `repoFetch` set itself wins.
+ */
+function withTrace(url: string, headers: HeadersInit | undefined): HeadersInit | undefined {
+  if (!isRepositoryUrl(url)) return headers;
+  const trace = outgoingTraceHeaders();
+  if (!Object.keys(trace).length) return headers;
+  const merged = new Headers(headers ?? {});
+  for (const [name, value] of Object.entries(trace)) if (!merged.has(name)) merged.set(name, value);
   return merged;
 }
 

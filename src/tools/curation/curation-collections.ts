@@ -35,6 +35,7 @@ import {
   previewReply,
   confirmOrExplain,
   errorText,
+  writeFailedText,
   reportMutation,
   preparedReply,
   prependText,
@@ -90,7 +91,7 @@ export function registerCurationCollectionTools(server: McpServer, challenge: Wr
       try {
         requireWrite();
         const title = String(params['title'] ?? '').trim();
-        if (!title) return errorText('Eine Sammlung braucht einen Titel.');
+        if (!title) return errorText('invalid_input', 'Eine Sammlung braucht einen Titel.', { field: 'title' });
         const collected = collectDesired(params, COLLECTION_FIELDS);
         if (!collected.ok) return rejectionReply(collected.reasons);
         const parentId = typeof params['parentId'] === 'string' && params['parentId'] ? params['parentId'] : null;
@@ -110,7 +111,7 @@ export function registerCurationCollectionTools(server: McpServer, challenge: Wr
 
         const description = collected.desired['cm:description']?.[0];
         const result = await createCollection(parentId, { title, description });
-        if (result.status === 'failed') return errorText(`Die Sammlung konnte nicht angelegt werden: ${result.detail}`);
+        if (result.status === 'failed') return writeFailedText(`Die Sammlung konnte nicht angelegt werden: ${result.detail}`, result.detail);
         const created = `Sammlung „${sanitizeText(title)}“ angelegt: ${result.nodeId}`;
         const report = reportMutation(result.check, created, 'Die Sammlung wurde angelegt, aber nicht vollständig');
         // The collection exists whatever the read-back said, so its id leads the
@@ -140,12 +141,12 @@ export function registerCurationCollectionTools(server: McpServer, challenge: Wr
         requireWrite();
         const nodeId = String(params['nodeId'] ?? '');
         const title = String(params['title'] ?? '').trim();
-        if (!title) return errorText('Eine Sammlung braucht einen Titel.');
+        if (!title) return errorText('invalid_input', 'Eine Sammlung braucht einen Titel.', { field: 'title' });
         const collected = collectDesired(params, COLLECTION_FIELDS);
         if (!collected.ok) return rejectionReply(collected.reasons);
 
         const node = await getNodeMetadata(nodeId);
-        if (!node) return errorText(`Die Sammlung „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+        if (!node) return errorText('not_found', `Die Sammlung „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
         const old = titleOf(node.properties, nodeId);
 
         // Both values are diffed against the record, so the preview shows the
@@ -260,11 +261,11 @@ async function referenceHandler(params: Record<string, unknown>, spec: Reference
       getNodeMetadata(collectionId),
       getNodeMetadata(nodeId),
     ]);
-    if (!collection) return errorText(`Die Sammlung „${sanitizeText(collectionId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
-    if (!material) return errorText(`Das Material „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+    if (!collection) return errorText('not_found', `Die Sammlung „${sanitizeText(collectionId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+    if (!material) return errorText('not_found', `Das Material „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
 
     const refused = await spec.refuseInPreview?.(collectionId, nodeId);
-    if (refused) return errorText(refused);
+    if (refused) return errorText('rejected', refused);
 
     const collectionTitle = titleOf(collection.properties, collectionId);
     const materialTitle = titleOf(material.properties, nodeId);
@@ -281,13 +282,13 @@ async function referenceHandler(params: Record<string, unknown>, spec: Reference
       // the prepare route exists to avoid. Unreachable while only preparable
       // tools take this route — and cheap insurance if one is added past that.
       if (!spec.prepare) {
-        return errorText('Dieser Vorgang lässt sich in dieser Betriebsart nicht vorbereiten. Es wurde nichts geändert.');
+        return errorText('rejected', 'Dieser Vorgang lässt sich in dieser Betriebsart nicht vorbereiten. Es wurde nichts geändert.');
       }
       const prepared = await spec.prepare(collectionId, nodeId);
       // A refusal is a finding about the collection, not a failure of this
       // server — and it must not become a request anyway, since somebody else
       // would then send it with a real person's rights.
-      if (prepared.status === 'refused') return errorText(prepared.detail);
+      if (prepared.status === 'refused') return errorText('rejected', prepared.detail);
       return preparedReply(prepared.request, spec.done(materialTitle, collectionTitle));
     }
 

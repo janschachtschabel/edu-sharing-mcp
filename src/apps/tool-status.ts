@@ -51,6 +51,7 @@ export const TOOL_STATUS: Readonly<Record<string, ToolStatus>> = {
   get_collection_stats: { invoking: 'Statistik wird berechnet…', invoked: 'Statistik bereit' },
   get_collection_overview: { invoking: 'Sammlungsübersicht wird geladen…', invoked: 'Sammlungsübersicht geladen' },
   list_collection_tree: { invoking: 'Sammlungsbaum wird gelesen…', invoked: 'Sammlungsbaum gelesen' },
+  search_content_many: { invoking: 'Mehrere Suchen laufen…', invoked: 'Suchen abgeschlossen' },
   count_content_matches: { invoking: 'Treffer werden gezählt…', invoked: 'Treffer gezählt' },
   find_content_by_url: { invoking: 'Adressen werden geprüft…', invoked: 'Adressen geprüft' },
   lookup_vocabulary: { invoking: 'Vokabular wird geladen…', invoked: 'Vokabular geladen' },
@@ -76,12 +77,19 @@ export const TOOL_STATUS: Readonly<Record<string, ToolStatus>> = {
   // would be a lie on that call — and the second call may still report that the
   // repository dropped the value. What actually landed is in the reply text.
   update_content: { invoking: 'Änderung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  update_contents: { invoking: 'Änderungen werden vorbereitet…', invoked: 'Ergebnis liegt vor' },
   create_content: { invoking: 'Inhalt wird angelegt…', invoked: 'Ergebnis liegt vor' },
   submit_content: { invoking: 'Einreichung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  submit_contents: { invoking: 'Einreichungen werden vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  attach_fulltext: { invoking: 'Volltext wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  attach_fulltexts: { invoking: 'Volltexte werden vorbereitet…', invoked: 'Ergebnis liegt vor' },
   create_collection: { invoking: 'Sammlung wird angelegt…', invoked: 'Ergebnis liegt vor' },
   rename_collection: { invoking: 'Sammlung wird umbenannt…', invoked: 'Ergebnis liegt vor' },
+  create_collection_tree: { invoking: 'Sammlungsbaum wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
   add_to_collection: { invoking: 'Material wird eingeordnet…', invoked: 'Ergebnis liegt vor' },
+  add_to_collections: { invoking: 'Materialien werden eingeordnet…', invoked: 'Ergebnis liegt vor' },
   remove_from_collection: { invoking: 'Material wird herausgenommen…', invoked: 'Ergebnis liegt vor' },
+  remove_from_collections: { invoking: 'Materialien werden herausgenommen…', invoked: 'Ergebnis liegt vor' },
   update_collection_text: { invoking: 'Sammlungstext wird bearbeitet…', invoked: 'Ergebnis liegt vor' },
   set_topic_page: { invoking: 'Themenseiten-Variante wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
   suggest_metadata: { invoking: 'Vorschlag wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
@@ -89,6 +97,12 @@ export const TOOL_STATUS: Readonly<Record<string, ToolStatus>> = {
   decide_suggestion: { invoking: 'Vorschlag wird entschieden…', invoked: 'Ergebnis liegt vor' },
   delete_content: { invoking: 'Löschung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
   delete_collection: { invoking: 'Löschung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  delete_collections: { invoking: 'Löschung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  delete_own_content: { invoking: 'Löschung wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  start_flow: { invoking: 'Auftrag wird vorbereitet…', invoked: 'Ergebnis liegt vor' },
+  list_flows: { invoking: 'Aufträge werden abgefragt…', invoked: 'Aufträge geladen' },
+  flow_status: { invoking: 'Stand wird abgefragt…', invoked: 'Stand liegt vor' },
+  cancel_flow: { invoking: 'Auftrag wird abgebrochen…', invoked: 'Ergebnis liegt vor' },
 };
 
 /**

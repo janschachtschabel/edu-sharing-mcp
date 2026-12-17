@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 
 import type { EduNode } from '../src/repo/repo-api.js';
 import { createMcpServer } from '../src/server.js';
@@ -21,13 +22,36 @@ import { createMcpServer } from '../src/server.js';
  * tool list and the curation tools refuse at call time, so what a test needs to
  * vary is the CREDENTIAL in scope (`setServiceCredentialForTest`), not the way
  * the server was built.
+ *
+ * STRICT: the tool list is fetched once, and with it in hand the SDK client
+ * validates EVERY `structuredContent` against the advertised `outputSchema` —
+ * an `isError` answer included. That is what a specification-following host
+ * does; a client that never listed the tools validates nothing, and a coded
+ * error that breaks the advertised schema passes unseen. A test that needs the
+ * lenient client must build its own and say why.
  */
 export async function connectedClient(): Promise<Client> {
   const server = createMcpServer();
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  await client.listTools();
   return client;
+}
+
+type AdvertisedTool = { name: string; outputSchema?: unknown };
+
+/** The validator the SDK client builds for a tool's advertised output schema. */
+export function outputValidator(tool: AdvertisedTool): (value: unknown) => { valid: boolean; errorMessage?: string } {
+  assert.ok(tool.outputSchema, `${tool.name} advertises an output schema`);
+  return new AjvJsonSchemaValidator().getValidator(tool.outputSchema as never) as never;
+}
+
+/** The SUCCESS branch of an advertised output schema (the other one is the coded error). */
+export function successSchemaOf(tool: AdvertisedTool): { properties?: Record<string, unknown> } & Record<string, unknown> {
+  const branches = (tool.outputSchema as { anyOf?: Array<Record<string, unknown>> } | undefined)?.anyOf;
+  assert.ok(Array.isArray(branches) && branches.length === 2, `${tool.name}: success and error branch`);
+  return branches[0]!;
 }
 
 export interface MockResult {

@@ -57,7 +57,7 @@ export function registerCollectionStatsTool(server: McpServer): void {
         }
         return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Sammlungs-Statistik', err);
+        return toolError('Fehler beim Abruf der Sammlungs-Statistik', err, { json: params.outputFormat === 'json' });
       }
     },
   );

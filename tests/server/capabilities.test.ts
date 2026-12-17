@@ -23,25 +23,27 @@ const enabled = () => false;
 
 const ALL: Capabilities = {
   skills: true, collectionText: true, collectionTextWrite: true,
-  publisher: true, textExtraction: true, wikipedia: true, sourceUrlSearch: true,
+  publisher: true, textExtraction: true, wikipedia: true, sourceUrlSearch: true, bapiFlows: true,
 };
 const NONE: Capabilities = {
   skills: false, collectionText: false, collectionTextWrite: false,
-  publisher: false, textExtraction: false, wikipedia: false, sourceUrlSearch: false,
+  publisher: false, textExtraction: false, wikipedia: false, sourceUrlSearch: false, bapiFlows: false,
 };
 
 test('the capabilities come from the profile blocks and the configured services', () => {
-  assert.deepEqual(capabilitiesOf(wlo, { textExtractionUrl: 'https://x.test', isDisabled: enabled }), ALL);
-  assert.deepEqual(capabilitiesOf(stock, { textExtractionUrl: '', isDisabled: enabled }),
+  assert.deepEqual(capabilitiesOf(wlo, { textExtractionUrl: 'https://x.test', isDisabled: enabled, bapiFlows: 'a.b/c' }), ALL);
+  assert.deepEqual(capabilitiesOf(stock, { textExtractionUrl: '', isDisabled: enabled, bapiFlows: '' }),
     { ...NONE, wikipedia: true });
   const noWiki = capabilitiesOf(wlo, { isDisabled: name => name === 'get_wikipedia_summary' });
   assert.equal(noWiki.wikipedia, false, 'switching the tool off also takes its enrichment');
+  assert.equal(capabilitiesOf(wlo, { bapiFlows: ' , kaputt ' }).bapiFlows, false,
+    'a flow list without one usable name switches nothing on');
 });
 
 test('a tool is listed only where its capability is, and a tool not named needs none', () => {
   for (const name of ['search_skill', 'get_skill_for_task', 'get_skill', 'get_skill_registry',
     'get_collection_text', 'update_collection_text', 'lookup_publishers', 'get_url_text',
-    'find_content_by_url']) {
+    'find_content_by_url', 'list_flows', 'flow_status', 'cancel_flow', 'start_flow']) {
     assert.equal(toolAvailable(name, ALL), true, name);
     assert.equal(toolAvailable(name, NONE), false, name);
   }

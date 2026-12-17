@@ -15,7 +15,7 @@ deliberately *not* listed in the GPT store yet; a version on a proper domain com
 later. Everything below therefore splits into two groups:
 
 - **Ready now** — the server-side requirements. The tool surface was re-verified
-  with the official MCP Inspector CLI on 2026-08-03: 25 tools, **0 objections**
+  with the official MCP Inspector CLI on 2026-08-03: 25 tools at that time (56 under the WLO profile today, 48 on stock edu-sharing), **0 objections**
   across title, description, hints, invocation status strings, `securitySchemes`
   and `inputSchema`. The golden prompts' mechanics pass delivered 17 of 17.
 - **Deliberately deferred** — everything that depends on the final domain
@@ -36,21 +36,21 @@ switch is a redeploy with changed env variables.
 | MCP server over Streamable HTTP | ✅ | `src/http.ts` (`POST /mcp`) |
 | Real SSE streaming for ChatGPT developer mode | ✅ | `MCP_SSE=1` → `enableJsonResponse:false` (`src/server/mcp-transport.ts`); image defaults it on; smoke-verified (`content-type: text/event-stream`) |
 | Reverse proxy must not buffer SSE | ⬜ | Documented in `docker-compose.yml` + README; operator configures nginx `proxy_buffering off;` |
-| Stateless server | ✅ | one server+transport per request; no session state. The 25–26 read tools all carry `readOnlyHint:true`. **Not read-only as a whole:** the server also lists 14 curation tools, which refuse at call time without a write identity — see the row below |
+| Stateless server | ✅ | one server+transport per request; no MCP session state (only short-lived in-memory confirmation, plan and job stores). The 33 read tools (26 on stock edu-sharing) all carry `readOnlyHint:true`. **Not read-only as a whole:** the server also lists 23 curation tools (22 on stock), which refuse at call time without a write identity — see the row below |
 | Server `instructions` block (fast path vs deep-dive vs search/fetch) | ✅ | `src/apps/instructions.ts`; asserted non-empty in `tests/server/server.test.ts` |
-| Health endpoint | ✅ | `GET /health` → `200` (`src/http.ts`) |
+| Health endpoint | ✅ | `GET /health` → `200` (`src/rest/health.ts`) |
 
 ## Tools
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
 | Clear tool names + "Use this when… / Do not use for…" descriptions | ✅ | tool registrations in `src/tools/*`; disambiguation asserted in `tests/server/server.test.ts` |
-| `annotations.readOnlyHint` on every tool | ✅ | asserted for every registered tool in `tests/server/server.test.ts` (25 read tools in the suite's configuration) |
+| `annotations.readOnlyHint` on every tool | ✅ | asserted for every registered tool in `tests/server/server.test.ts` (every registered tool, 56 under the WLO profile: 33 read + 23 curation; `tests/fixtures/tools-list.json`) |
 | `annotations.openWorldHint` where a tool leaves WLO | ✅ | `get_wikipedia_summary` (`src/tools/external/wikipedia.ts`) and `get_url_text` (`src/tools/nodes/url-text.ts`) — the two that reach a source outside WLO |
 | `outputSchema` + `structuredContent` on display tools | ✅ | `src/apps/register.ts` seam + `src/apps/outputSchemas.ts`; `tests/apps/apps-structured-content.test.ts` |
 | ChatGPT `search` + `fetch` tools with the fixed shapes | ✅ | `src/tools/search/knowledge.ts`; `tests/tools/search/tools-knowledge.test.ts` |
 | Tool-invocation status strings (`openai/toolInvocation/*`) on every tool | ✅ | `src/apps/tool-status.ts` via `tool-defaults.ts`; pinned by the conformance test in `tests/apps/apps-tool-defaults.test.ts` |
-| Human-readable `title` on every tool (the submission scan reads it) | ✅ | seam titles + `TOOL_TITLES` in `src/apps/tool-defaults.ts`; conformance test pins title + hints + noauth + status for all current AND future tools (25/25 today). Re-verified with the official MCP Inspector CLI on 2026-08-03 against the running HTTP server: `tools/list` returned 25 tools, and a scripted check of title + description + readOnlyHint + destructiveHint + both `openai/toolInvocation/*` strings + `securitySchemes` + `inputSchema` found **0 objections**. (The earlier one-off run was clean at 22/22 on 2026-07-17.) |
+| Human-readable `title` on every tool (the submission scan reads it) | ✅ | seam titles + `TOOL_TITLES` in `src/apps/tool-defaults.ts`; conformance test pins title + hints + noauth + status for all current AND future tools (56/56 under the WLO profile today). Re-verified with the official MCP Inspector CLI on 2026-08-03 against the running HTTP server: `tools/list` returned 25 tools (at that time), and a scripted check of title + description + readOnlyHint + destructiveHint + both `openai/toolInvocation/*` strings + `securitySchemes` + `inputSchema` found **0 objections**. (The earlier one-off run was clean at 22/22 on 2026-07-17.) |
 
 ## Widgets
 
@@ -62,7 +62,7 @@ switch is a redeploy with changed env variables.
 | `_meta.ui.csp` restricts connect/resource/frame domains | ✅ | `src/apps/resources.ts` — whitelists only the edu-sharing origin |
 | Widget `_meta` descriptions + `prefersBorder` (hosts label the rendered component) | ✅ | `WIDGET_DESCRIPTIONS` in `src/apps/resources.ts`, emitted on `ui.*` **and** the `openai/widget*` aliases, on both the `resources/list` descriptor and each read `contents` entry; `tests/apps/apps-resources.test.ts` |
 | Content-addressed URIs (cache-busting on rebuild) | ✅ | `computeWidgetUri()` sha256 over the HTML **and** the resource `_meta` — a metadata-only change also rolls the URI (hosts key their cache on it; live-proven 2026-07-17) |
-| Widgets bundled in the deployment image | ✅ | Dockerfile copies `dist-widgets/`; container `resources/list` returns the 3 `ui://` widgets |
+| Widgets bundled in the deployment image | ✅ | Dockerfile copies `dist-widgets/`; container `resources/list` returns the 4 `ui://` widgets |
 | WCAG AA (alt text, contrast, keyboard) | ✅ | built to the `/better-coding-frontend` floor (P4); tile alt text / decorative-icon fallback in `widgets/shared/tile.ts`; detail-view focus management (open → back button, close → originating card, Escape closes) in `widgets/search-results/main.ts` |
 
 ## Distinct value & demo
@@ -89,7 +89,7 @@ switch is a redeploy with changed env variables.
 |-------------|--------|----------|
 | Privacy policy | ✅ | `docs/PRIVACY.md` — covers the anonymous read path, the optional credential and its forwarding, the curation (write) tools, and the third-party recipients. Operator adds contact + which mode the deployment runs in |
 | No third-party asset/IP leakage in public pages | ✅ | `public/launcher.html` and `profiles/pages/wlo/launcher.html` fully self-contained (P6) |
-| Least privilege / write scope | ✅ | Anonymous callers get a read-only surface in effect: the 14 curation tools are listed for every caller (since 2026-08-05 — a tool a model never sees is a login that never starts) and each **refuses at call time** without a write-capable identity, carrying the `WWW-Authenticate` challenge that asks the host to offer a login. Every mutation is two-step — preview, then a single-use token bound to a fingerprint of exactly that change — and is read back from the repository before anything is reported. Writes under the shared service account are off unless the operator sets `ALLOW_SERVICE_WRITES`. Container runs as non-root |
+| Least privilege / write scope | ✅ | Anonymous callers get a read-only surface in effect: the 23 curation tools are listed for every caller (since 2026-08-05 — a tool a model never sees is a login that never starts) and each **refuses at call time** without a write-capable identity, carrying the `WWW-Authenticate` challenge that asks the host to offer a login. Every mutation is two-step — preview, then a single-use token bound to a fingerprint of exactly that change — and is read back from the repository before anything is reported. Writes under the shared service account are off unless the operator sets `ALLOW_SERVICE_WRITES`. Container runs as non-root |
 
 ## Remaining before submission (operator actions)
 
@@ -124,10 +124,10 @@ switch is a redeploy with changed env variables.
 | Publicly accessible domain, no local/testing endpoint | ⬜ | ⚠️ **Choose the FINAL domain before the first submission.** The MCP server origin (scheme/host/port) is LOCKED across versions — changing it later means a brand-new app + review. A `nip.io`/raw-IP URL is a testing endpoint in reviewers' eyes AND would chain the app to that IP forever. Use e.g. `mcp.wirlernenonline.de` from the start |
 | CSP declared for the exact fetch domains | ✅ | `_meta.ui.csp` = the edu-sharing origin only (`src/apps/resources.ts`) |
 | Scan Tools imports the advertised metadata as a locked snapshot | ✅ | Everything it reads is complete: names, titles, descriptions, schemas, `_meta.securitySchemes`, annotations, UI-resource CSP, server `instructions` (verified with the MCP Inspector CLI 2026-07-17) |
-| Annotation justifications match server-advertised values | ⬜ | All read tools are `readOnlyHint:true`, `destructiveHint:false`. Two carry `openWorldHint:true` in the MCP-spec sense (they query an open external source): `get_wikipedia_summary` and `get_url_text`; justification wording: *read-only lookup of a public source, writes nothing, cannot change public internet state*. Note that `get_url_text` is declared **unsafe** and is switched off by default in the shipped deployment config — a submission should state whether it is enabled. The 14 curation tools are not part of this read-only surface: they declare `readOnlyHint:false` and refuse at call time without a write-capable identity. |
+| Annotation justifications match server-advertised values | ⬜ | All read tools are `readOnlyHint:true`, `destructiveHint:false`. Two carry `openWorldHint:true` in the MCP-spec sense (they query an open external source): `get_wikipedia_summary` and `get_url_text`; justification wording: *read-only lookup of a public source, writes nothing, cannot change public internet state*. Note that `get_url_text` is declared **unsafe** and is switched off by default in the shipped deployment config — a submission should state whether it is enabled. The curation tools are not part of this read-only surface: 22 of the 23 declare `readOnlyHint:false` (`list_suggestions` is a read) and refuse at call time without a write-capable identity. With `BAPI_FLOWS` set, four more tools are listed; `start_flow` and `cancel_flow` also declare `readOnlyHint:false`. |
 | Response minimization (no telemetry/session/trace IDs in tool output) | ✅ | Responses carry only content metadata; the `_queryMeta` block is subject-matter context (search term, resolved criteria, pagination, repository URL) — no user identifiers, no session/request IDs |
 | Test prompts + expected responses for the form | ✅ | [`apps-sdk-golden-prompts.md`](apps-sdk-golden-prompts.md); must pass on ChatGPT web AND mobile |
-| Screenshots | ⬜ | Optional and only because the app HAS a UI — capture the three rendered widgets in developer mode |
+| Screenshots | ⬜ | Optional and only because the app HAS a UI — capture the four rendered widgets in developer mode |
 
 ### ⚠️ Post-publication maintenance rule for OUR widget URIs
 

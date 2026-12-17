@@ -120,8 +120,13 @@ test('the access registry is the only module that writes to disk at runtime', ()
   // second writer would quietly need a second writable mount, and the
   // `read_only` hardening would be relaxed to accommodate it rather than
   // questioned.
+  //
+  // Fork (edu-sharing-mcp): `auth/key-material.ts` is the second, equally
+  // deliberate exception. Only with AUTH_PRIVATE_KEY=auto, it writes ONE file
+  // (the generated key) into the SAME volume as the registry — no second
+  // writable mount, and `read_only` stays as it is. See docs/FORK-CHANGES.md §4.
   assert.deepEqual(
-    offenders(WRITES_TO_DISK, ['auth/access-registry.ts']),
+    offenders(WRITES_TO_DISK, ['auth/access-registry.ts', 'auth/key-material.ts']),
     [],
     'the server stores nothing at rest — if a new module genuinely needs disk, change the design first',
   );
@@ -268,6 +273,95 @@ test('the skill-registry cache is started only by the transports', () => {
   const files = [...new Set(found.map(f => f.split(':')[0]))].sort();
   assert.deepEqual(files, ['http.ts', 'stdio.ts'],
     `only the transports may start the cache — got ${JSON.stringify(files)}`);
+});
+
+test('a log line that names a person goes through log-privacy', () => {
+  // By default the log carries no address, account name or search term in
+  // the clear (`server/log-privacy.ts`). The rule is only as good as its last
+  // call site, so the field names a person hides behind are pinned: inside a
+  // log call they take their value from `logAddress` / `logAccount` / `logTerm`.
+  // The list GROWS with each finding — `subject`, `title` and a path ending in
+  // the term were found by review, not by the first version of this test.
+  const WHO: Record<string, string> = {
+    ip: 'logAddress', address: 'logAddress', remote: 'logAddress',
+    label: 'logAccount', user: 'logAccount', username: 'logAccount', account: 'logAccount',
+    // The boot line names the service account and the authority the
+    // repository reported, the registration line a caller-chosen client name.
+    configuredAs: 'logAccount', authority: 'logAccount', login: 'logAccount', owner: 'logAccount',
+    clientName: 'logTerm', client_name: 'logTerm',
+    query: 'logTerm', q: 'logTerm', term: 'logTerm', searchTerm: 'logTerm', subject: 'logTerm', title: 'logTerm',
+  };
+  /** Every `log.x(…)` call in a source text, cut at its BALANCED closing parenthesis — strings and all. */
+  const calls = (text: string): string[] => {
+    const out: string[] = [];
+    for (const m of text.matchAll(/\blog\.(?:info|warn|error)\(/g)) {
+      let depth = 1;
+      let quote = '';
+      let i = m.index + m[0].length;
+      for (; i < text.length && depth > 0; i++) {
+        const ch = text[i]!;
+        if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; continue; }
+        if (ch === "'" || ch === '"' || ch === '`') quote = ch;
+        else if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+      }
+      out.push(text.slice(m.index, i));
+    }
+    return out;
+  };
+  const check = (name: string, text: string): string[] => {
+    const wrong: string[] = [];
+    for (const body of calls(text)) {
+      // The message is a literal: a template that embeds a value has no field name to pin.
+      if (/^log\.\w+\(\s*`[^`]*\$\{/.test(body)) wrong.push(`${name}: Wert in der Meldung — ${body.slice(0, 70)}`);
+      for (const [field, fn] of Object.entries(WHO)) {
+        // Shorthand `{ ip }` / `{ query, … }`, or `ip: <anything but the function>`.
+        if (new RegExp(`[{,]\\s*${field}\\s*[,}]`).test(body)) wrong.push(`${name}: ${field} (Kurzform)`);
+        for (const v of body.matchAll(new RegExp(`[{,\\s]${field}:\\s*([^,}\\n]+)`, 'g'))) {
+          if (!v[1]!.trim().startsWith(`${fn}(`)) wrong.push(`${name}: ${field} ← ${v[1]!.trim().slice(0, 40)}`);
+        }
+      }
+    }
+    return wrong;
+  };
+  // The scanner itself: each of these is a line that slipped past an earlier version.
+  assert.ok(check('x', "log.warn('a; b', { ip: deps.ip });").length >= 1, 'a semicolon in the message');
+  assert.ok(check('x', "log.warn('a', { subject: params.subject });").length >= 1);
+  assert.ok(check('x', "log.warn('a', { title, lang });").length >= 1);
+  assert.ok(check('x', 'log.warn(`blocked ${ip}`);').length >= 1);
+  assert.ok(check('x', "log.info('verified', { configuredAs: cred.label, authority: id.authority });").length >= 2);
+  assert.ok(check('x', "log.info('oauth client registered', { clientName: name, redirectUris: 1 });").length >= 1);
+  assert.equal(check('x', "log.info('v', { configuredAs: logAccount(cred.label), clientName: logTerm(name) });").length, 0);
+  assert.equal(check('x', "log.warn('a', { ip: logAddress(ip), query: logTerm(q), n: 1 });").length, 0);
+
+  const wrong: string[] = [];
+  for (const file of sourceFiles(srcDir)) {
+    const name = rel(file);
+    if (name === 'server/log-privacy.ts') continue;
+    wrong.push(...check(name, readFileSync(file, 'utf8')));
+  }
+  assert.deepEqual(wrong, [], `Im Log steht eine Person im Klartext:\n${wrong.join('\n')}`);
+});
+
+test('every 429 is written by rest/rate-limited.ts', () => {
+  // A hand-written 429 is how the fixed `Retry-After: 60` / `600` and the
+  // body without `code` and `retryAfter` came about: each surface built its
+  // own. One writer keeps header, body, code and the counter together.
+  assert.deepEqual(
+    offenders(/writeHead\(\s*429\b|send\(\s*res\s*,\s*429\b/, ['rest/rate-limited.ts']),
+    [],
+    'answer a refusal through refuseRateLimited / refuseTooManyLogins / sendRateLimited',
+  );
+});
+
+test('the readiness probe is started only by the HTTP entry point', () => {
+  // Same reason as the skill-registry cache: a timer started on import hits the
+  // network in every test. Only the HTTP transport serves `/ready`, so stdio
+  // has no reason to probe.
+  const found = offenders(/startReadinessProbe\s*\(/, ['services/upstream-readiness.ts']);
+  const files = [...new Set(found.map(f => f.split(':')[0]))].sort();
+  assert.deepEqual(files, ['http.ts'],
+    `only http.ts may start the readiness probe — got ${JSON.stringify(files)}`);
 });
 
 test('the HTTP entry point wires the ticket limiter, not just the password one', () => {
@@ -654,4 +748,113 @@ test('no WirLernenOnline metadata field or vocabulary is addressed in code; the 
   const found = sourceFiles(srcDir).flatMap(file =>
     codeLines(file).filter(l => wlo.test(l.code)).map(l => `${rel(file)}:${l.line}  ${l.code}`));
   assert.deepEqual(found, [], `WLO-Feld oder -Vokabular im Code statt im Profil:\n${found.join('\n')}`);
+});
+
+/**
+ * An error answer built by hand. Every error goes through `codedErrorResult` /
+ * `toolError` (`tools/shared.ts`), so it carries `structuredContent.error.code`
+ * beside its text; a literal `isError: true` elsewhere is an error a program
+ * cannot classify. `health_check` keeps its own JSON shape and carries `code`
+ * inside it.
+ */
+const HAND_BUILT_ERROR = /^(?!\s*(\*|\/\/)).*\bisError:\s*true\b/;
+
+test('every error answer is built by the coded helper', () => {
+  assert.deepEqual(
+    offenders(HAND_BUILT_ERROR, ['tools/shared.ts', 'tools/system/health.ts']),
+    [],
+    'use codedErrorResult / toolError (tools/shared.ts) or errorText (curation-shared.ts) — a bare isError has no code',
+  );
+});
+
+/**
+ * A failed repository call phrased by hand. `upstreamErrorMessage`
+ * (`repo/upstream-error.ts`) writes the one format `failureStatus` reads back,
+ * including the `Retry-After` a busy repository sent; a hand-built copy drops
+ * the wait and every caller then reports the 10-second estimate.
+ */
+const HAND_BUILT_UPSTREAM_ERROR = /failed: \$\{\w+\.status\b/;
+
+test('a failed repository call is phrased only by upstreamErrorMessage', () => {
+  assert.deepEqual(
+    offenders(HAND_BUILT_UPSTREAM_ERROR, ['repo/upstream-error.ts']),
+    [],
+    'use upstreamErrorMessage(label, res) — it carries the status AND the Retry-After',
+  );
+});
+
+
+test('a login is read from a request only through ownAuthorization', () => {
+  // A call through the b-api's generic proxy carries the b-api's delegation
+  // token in `Authorization` (`Bearer bdt_…`). Read directly, it is an unusable
+  // Bearer: a 401 on every call through the b-api, or — on a path that falls
+  // back — the shared service account for a caller who brought no person.
+  // `auth/bapi-delegation.ts` holds the rule. `/metrics` reads its own scraper
+  // token, which is no person's login.
+  assert.deepEqual(
+    offenders(/headers\s*\[\s*['"]authorization['"]\s*\]|headers\.authorization\b/i, [
+      'auth/bapi-delegation.ts',
+      'rest/metrics-route.ts',
+    ]),
+    [],
+  );
+});
+
+test('a planned tool reaches the plan store only through runPlannedCall', () => {
+  // The ORDER of a planned call is the safety property (`tools/curation/curation-plan.ts`):
+  // stored plan, prepare, preview, a second look for the plan, capacity and the tool's
+  // own refusal BEFORE the key is redeemed, then redeem, start, run. A tool that calls
+  // `findPlan`/`startPlan`/`runPlan`/`hasPlanCapacity` itself carries a second copy of
+  // that order, and the copy is where the second look or the capacity check goes missing.
+  const found = offenders(
+    /\b(?:findPlan|startPlan|runPlan|hasPlanCapacity)\s*[<(]/,
+    ['services/write/plan-runner.ts', 'tools/curation/curation-plan.ts'],
+  );
+  assert.deepEqual(found, [], 'plans are found, started and run in tools/curation/curation-plan.ts only');
+  // Listing the live plans only READS them: the held full texts are counted across all of
+  // them for the memory bound. Nothing else enumerates the store.
+  assert.deepEqual(
+    offenders(/\blivePlans\s*[<(]/, [
+      'services/write/plan-runner.ts', 'tools/curation/curation-plan.ts', 'services/write/fulltext-plan.ts',
+    ]),
+    [], 'livePlans is read by plan-runner.ts, curation-plan.ts and the full-text memory bound only',
+  );
+  // A key is redeemed in one place for every single-call tool, and in the planned
+  // course for plans — through `confirmOrExplain`, never `consumeToken` directly.
+  assert.deepEqual(
+    offenders(/\bconsumeToken\s*\(/, ['services/write/confirm.ts', 'tools/curation/curation-shared.ts']),
+    [], 'consumeToken is called from curation-shared.ts (confirmOrExplain) only',
+  );
+});
+
+test('runPlannedCall keeps its order: look again, capacity, own refusal, redeem, start', () => {
+  const text = readFileSync(join(srcDir, 'tools/curation/curation-plan.ts'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const at = (needle: string) => {
+    const i = text.indexOf(needle);
+    assert.ok(i >= 0, `runPlannedCall contains ${needle}`);
+    return i;
+  };
+  const order = [
+    'call.prepare(token)', 'findPlan<I>(kind, token, args)', 'hasPlanCapacity()',
+    'call.beforeRedeem?.(draft)', 'confirmOrExplain(token, draft.cs)', 'startPlan(',
+  ].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the order is the safety property');
+});
+
+/**
+ * A collection's text lives in up to two stores (the content endpoint and the
+ * ordinary property), and `readCollectionText` is the one place that knows it.
+ * `collectionTextOf` reads the ordinary property out of a bag alone: a reader
+ * that calls it directly answers "no text" for every collection whose text
+ * moved to the content store, and nothing fails. The formatter is the one other
+ * caller, for the free `hasCompendium` signal of a search hit, which the
+ * ordinary property carries and the content store cannot (it is not indexed).
+ */
+test('a collection text is read through readCollectionText, not through the ordinary property', () => {
+  assert.deepEqual(
+    offenders(/\bcollectionTextOf\b/, ['profile/profile.ts', 'services/compendium.ts', 'nodes/formatter.ts']),
+    [],
+    'use readCollectionText (services/compendium.ts) — a direct read misses the content store',
+  );
 });

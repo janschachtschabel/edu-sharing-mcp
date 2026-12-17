@@ -16,13 +16,14 @@ import { registerMcpTool } from '../../apps/register.js';
 import { nodeListSchema } from '../../apps/outputSchemas.js';
 import type { LabeledCriterion } from '../../vocabs/filter-criteria.js';
 import { buildFilterCriteria, formatUnresolvedHint } from '../../vocabs/filter-criteria.js';
-import { queryMetaContent, toolError } from '../shared.js';
+import { missingNotice, queryMetaContent, toolError } from '../shared.js';
 import { cachedRegistriesFor } from '../../services/skill-registry-cache.js';
 import { mapPool } from '../../server/concurrency.js';
 import { resolveTopicPageSwimlanes } from '../../services/topic-page.js';
 import { collectThemePages } from '../../services/topic-page-discovery.js';
 import type { PresentedThemePage } from './topic-pages-present.js';
 import { mergeThemePages, renderThemePages, themePagesAsNodeList } from './topic-pages-present.js';
+import { oneLine } from '../../nodes/formatter.js';
 import { toolText } from '../tool-text.js';
 
 /**
@@ -137,30 +138,37 @@ export function registerTopicPageSearchTool(server: McpServer, searchResultsWidg
       const merge = params.mergeVariants !== false;
 
       try {
-        const { results, queryType } = await collectThemePages(params, filters);
+        const { results, queryType, missing } = await collectThemePages(params, filters);
+        // A part of the search that did not answer: named in its own block and
+        // in `structuredContent`, so an empty or short list beside it is not
+        // read as "there is no Themenseite".
+        const missingBlock = missing ? [{ type: 'text' as const, text: missingNotice(missing) }] : [];
+        const missingField = missing ? { missing } : {};
 
         if (results.length === 0 && params.outputFormat === 'json') {
           // Same shape as a hit, so a caller parsing the first block does not
           // fail exactly when nothing matched.
           const tpMeta = buildTopicPagesMeta(params, queryType, 0, filters.educationalContext);
           return {
-            content: [...renderThemePages([], tpMeta, 'json').content, ...unresolvedBlock],
-            structuredContent: { total: 0, count: 0, results: [] },
+            content: [...renderThemePages([], tpMeta, 'json').content, ...unresolvedBlock, ...missingBlock],
+            structuredContent: { total: 0, count: 0, results: [], ...missingField },
           };
         }
 
         if (results.length === 0) {
-          const hint = params.query
-            ? `Keine Themenseiten für "${params.query}" gefunden. Die Sammlung hat möglicherweise keine konfigurierte Themenseite (ccm:page_config_ref fehlt).`
-            : 'Keine Themenseiten gefunden.';
+          const hint = missing
+            ? `Für "${oneLine(params.query ?? '')}" kam keine Themenseite zurück — die Suche ist aber unvollständig, das ist kein Befund.`
+            : params.query
+              ? `Keine Themenseiten für "${params.query}" gefunden. Die Sammlung hat möglicherweise keine konfigurierte Themenseite (ccm:page_config_ref fehlt).`
+              : 'Keine Themenseiten gefunden.';
           // A miss still satisfies the schema, so the widget shows its empty
           // state instead of the host failing on a missing structuredContent.
           return {
             // An ignored filter matters MOST here: "keine Themenseiten" plus a
             // typo the caller cannot see is the pair that sends someone looking
             // for pages that exist.
-            content: [{ type: 'text' as const, text: hint }, ...unresolvedBlock],
-            structuredContent: { total: 0, count: 0, results: [] },
+            content: [{ type: 'text' as const, text: hint }, ...unresolvedBlock, ...missingBlock],
+            structuredContent: { total: 0, count: 0, results: [], ...missingField },
           };
         }
 
@@ -205,11 +213,11 @@ export function registerTopicPageSearchTool(server: McpServer, searchResultsWidg
         }
         const rendered = renderThemePages(out, tpMeta, params.outputFormat);
         return {
-          content: [...rendered.content, ...unresolvedBlock],
-          structuredContent: themePagesAsNodeList(out),
+          content: [...rendered.content, ...unresolvedBlock, ...missingBlock],
+          structuredContent: { ...themePagesAsNodeList(out), ...missingField },
         };
       } catch (err) {
-        return toolError('Fehler bei der Themenseiten-Suche', err);
+        return toolError('Fehler bei der Themenseiten-Suche', err, { json: params.outputFormat === 'json' });
       }
     },
   });

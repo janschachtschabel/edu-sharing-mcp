@@ -242,6 +242,23 @@ test('an invalid licence is refused before anything is read or written', async (
   }
 });
 
+test('a key the tool does not know is named instead of reading as "no field given"', async () => {
+  setServiceCredentialForTest(USER);
+  const mock = serve();
+  const client = await curationClient();
+  try {
+    const res = await client.callTool({ name: 'update_content', arguments: { nodeId: NODE, learningResourceType: 'x' } });
+    assert.equal((res as { isError?: boolean }).isError, true);
+    assert.match(toolText(res), /Unbekanntes Feld: „learningResourceType“ \(zum Schreiben: „contentType“\)/);
+    assert.doesNotMatch(toolText(res), /kein zu änderndes Feld/);
+    assert.equal(writeCalls(mock.calls).length, 0);
+  } finally {
+    await client.close();
+    mock.restore();
+    setServiceCredentialForTest(null);
+  }
+});
+
 test('an edit that changes nothing says so instead of minting a token', async () => {
   setServiceCredentialForTest(USER);
   const mock = serve();

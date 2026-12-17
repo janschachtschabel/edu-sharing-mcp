@@ -19,7 +19,7 @@ import { ngsearch } from '../repo/repo-search.js';
 import { buildFilterCriteria, type UnresolvedFilter } from '../vocabs/filter-criteria.js';
 import { formatNodes } from '../nodes/formatter.js';
 import { mapPool } from '../server/concurrency.js';
-import { failureCode, type FailureCode } from './failure-code.js';
+import { failureFields, type FailureCode } from './failure-code.js';
 
 /** Searches in flight per call. */
 const COUNT_POOL = 4;
@@ -42,14 +42,14 @@ export interface CountResult {
 
 export type CountMissingCode = FailureCode | 'unresolved_filter' | 'unsupported_filter';
 
-export interface CountMissing { part: string; code: CountMissingCode; message?: string }
+export interface CountMissing { part: string; code: CountMissingCode; retryAfter?: number; message?: string }
 
 const TOP_PROPS = ['cclom:title', 'cm:title', 'cm:name', 'ccm:wwwurl'];
 
 type Outcome = { result: CountResult } | { missing: CountMissing };
 
 /** The refusal for a query whose filters cannot all be applied, or `null`. */
-function filterRefusal(id: string, unresolved: UnresolvedFilter[]): CountMissing | null {
+export function filterRefusal(id: string, unresolved: UnresolvedFilter[]): CountMissing | null {
   if (!unresolved.length) return null;
   const unsupported = unresolved.filter(u => u.reason === 'unsupported');
   const describe = (u: UnresolvedFilter) =>
@@ -77,7 +77,7 @@ async function countOne(q: CountQuery, top: number): Promise<Outcome> {
       top: formatNodes(res.nodes).slice(0, top).map(n => ({ nodeId: n.nodeId, title: n.title, url: n.url })),
     } };
   } catch (err) {
-    return { missing: { part: q.id, code: failureCode(err) } };
+    return { missing: { part: q.id, ...failureFields(err) } };
   }
 }
 

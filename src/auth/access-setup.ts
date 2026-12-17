@@ -16,10 +16,16 @@
 import { log } from '../server/logger.js';
 import { loadAuthKeys } from './access-token.js';
 import { openRegistry } from './access-registry.js';
+import { autoKeyPath, normalizePem, resolveKeyMaterial } from './key-material.js';
 import type { AccessSupport } from './credential.js';
 
 export interface AccessSetupEnv {
-  /** `AUTH_PRIVATE_KEY` — absent means the feature is simply not in use. */
+  /**
+   * `AUTH_PRIVATE_KEY` — absent means the feature is simply not in use.
+   * `auto` generates the key once and keeps it beside the registry; any other
+   * value may be a PEM in whatever shape a `.env` editor left it (see
+   * key-material.ts).
+   */
   key?: string;
   /** `AUTH_PRIVATE_KEY_PREVIOUS` — the rotation window. */
   previousKey?: string;
@@ -34,7 +40,10 @@ export interface AccessSetupEnv {
  * access blocks never opens — or creates — a registry file it has no use for.
  */
 export async function resolveAccessSupport(env: AccessSetupEnv): Promise<AccessSupport | null> {
-  const keys = loadAuthKeys({ current: env.key, previous: env.previousKey });
+  const keys = loadAuthKeys({
+    current: await resolveKeyMaterial(env.key, autoKeyPath(env.registryPath)),
+    previous: normalizePem(env.previousKey),
+  });
   if (!keys) {
     if ((env.key ?? '').trim()) {
       log.error('access blocks stay OFF — the configured key material is unusable');

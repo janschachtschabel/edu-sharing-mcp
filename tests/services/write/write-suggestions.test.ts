@@ -16,10 +16,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { installFetchMock } from '../../fetchMock.js';
+import { writeProperty } from '../../../src/profile/profile.js';
 import {
   createSuggestions,
   listSuggestions,
   setSuggestionStatus,
+  newProposals,
+  HOLDS_SEVERAL,
 } from '../../../src/services/write/suggestions.js';
 
 const NODE = '8e3f1a20-1111-4c33-9f10-aaaabbbbcccc';
@@ -168,4 +171,33 @@ test('listSuggestions: an unparseable 200 body throws instead of claiming "keine
   try {
     await assert.rejects(() => listSuggestions(NODE), /nicht gelesen werden|nicht ausgewertet/);
   } finally { mock.restore(); }
+});
+
+const draft = (propertyId: string, value: string) => ({ propertyId, value, description: 'Grund' });
+
+test('newProposals: a value the record already holds is no decision to put in front of anybody', () => {
+  const kept = newProposals(
+    { 'cclom:general_keyword': ['Optik'], 'cclom:title': ['Alt'] },
+    [draft('cclom:general_keyword', 'optik'), draft('cclom:general_keyword', 'Licht'), draft('cclom:title', 'Alt'), draft('cclom:title', 'Neu')],
+  );
+  assert.deepEqual(kept.map(d => d.value), ['Licht', 'Neu']);
+});
+
+test('newProposals: the same value twice in one call is one decision, per property', () => {
+  const kept = newProposals({}, [
+    draft('cclom:general_keyword', 'Optik'), draft('cclom:general_keyword', 'optik'),
+    draft('cclom:title', 'Optik'), draft('cclom:title', 'Optik'), draft('cclom:title', 'optik'),
+  ]);
+  assert.deepEqual(kept.map(d => `${d.propertyId}:${d.value}`), [
+    'cclom:general_keyword:Optik', 'cclom:title:Optik', 'cclom:title:optik',
+  ]);
+});
+
+test('newProposals: a field that holds several values keeps its set semantics; the others compare the whole value', () => {
+  assert.equal(HOLDS_SEVERAL.has('cclom:general_keyword'), true);
+  const discipline = writeProperty('discipline');
+  if (discipline) assert.equal(HOLDS_SEVERAL.has(discipline), true);
+  assert.equal(HOLDS_SEVERAL.has('cclom:title'), false);
+  // A single-valued field holding two values is not "already that value".
+  assert.equal(newProposals({ 'cclom:title': ['A', 'B'] }, [draft('cclom:title', 'A')]).length, 1);
 });

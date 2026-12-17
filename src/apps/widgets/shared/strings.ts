@@ -23,6 +23,13 @@ const STRINGS = {
     // Spoken by the live region on the loading→result transition; the visible
     // completion is the content itself (see shared/announce.ts).
     resultsLoaded: 'Inhalte geladen.',
+    // The error state (shared/failure.ts). Both sentences say outright that
+    // this is no finding about the catalogue — the empty state they replace
+    // claimed exactly that.
+    loadFailed: 'Die Inhalte konnten nicht geladen werden — der Abruf ist fehlgeschlagen. Das ist kein Befund „nichts vorhanden“.',
+    loadRefused: 'Der angefragte Inhalt ist nicht vorhanden oder mit dieser Anmeldung nicht lesbar.',
+    loadTimedOut: 'Es ist keine Antwort eingetroffen — die Inhalte konnten nicht geladen werden. Das ist kein Befund „nichts vorhanden“.',
+    retryIn: 'Bitte in etwa {n} Sekunden erneut versuchen.',
     noResults: 'Keine Treffer gefunden.',
     // Split from the count so the number can be composed in without an
     // interpolating `t()`; both halves are one sentence in the rendering.
@@ -103,6 +110,10 @@ const STRINGS = {
     moreOnTopicPage: 'More on the topic page',
     loading: 'Loading content …',
     resultsLoaded: 'Content loaded.',
+    loadFailed: 'The content could not be loaded — the request failed. This is not a finding of “nothing there”.',
+    loadRefused: 'The requested content does not exist or cannot be read with this login.',
+    loadTimedOut: 'No answer arrived — the content could not be loaded. This is not a finding of “nothing there”.',
+    retryIn: 'Please try again in about {n} seconds.',
     noResults: 'No results found.',
     noResultsLicense: 'Nothing carries exactly the licence you asked for.',
     licenseCandidatesChecked: 'candidates checked',

@@ -13,9 +13,6 @@ This document covers four things:
 - how to create a profile for a new instance;
 - how to write code that respects the profile.
 
-The design and the measurements behind it are in `docs/edusharing-core-mcp-ziel.md`
-§24 (German).
-
 ## Why a profile is needed
 
 Measured on a stock edu-sharing 12.0 (metadata set `-default-`) and on
@@ -49,7 +46,7 @@ REST API does not expose that query, so filterability has to be **measured**.
 
 | Id | For | Notes |
 |---|---|---|
-| `edu-sharing-default` | a stock edu-sharing (`-default-`). **Default when `PROFILE` is unset.** | Subject and level are shown but not filterable. Content type and licence are filterable. No target group, no publisher. Nothing is writable yet (see [Writing](#writing)). |
+| `edu-sharing-default` | a stock edu-sharing (`-default-`). **Default when `PROFILE` is unset.** | Subject and level are shown but not filterable. Content type and licence are filterable. No target group, no publisher. The four dimensions it declares (subject, level, content type, licence) are marked `write: true`; the live read-back that justifies that is described under [Writing](#writing). |
 | `wlo` | WirLernenOnline, staging and production (`mds_oeh`) | All six dimensions, with curated vocabulary tables. Writable as verified against staging. |
 
 Select one with `PROFILE=<id>`, or point `PROFILE` at your own file
@@ -115,9 +112,9 @@ that has the profile's field layout under a different set name.
 | `dimensions` | Which subject dimensions the instance has; see below. A dimension that is left out **does not exist** on this instance. |
 | `licenseGroups` | Named sets of licence keys that a caller can ask for by the group name (`"OER"`). `oer`, `freie Lizenz` and similar words also select the group named `OER`. Optional. |
 | `vocabularySnapshot` | The snapshot file, relative to the profile file. Required as soon as one dimension uses `"source": "snapshot"`. |
-| `texts` | Tool texts worded for this metadata set, keyed like the tool text catalog: `<tool>.title`, `<tool>.description`, `<tool>.param.<name>` (the keys are in `src/tools/<module>.texts.ts`). Optional. See [Rewording tool texts](#rewording-tool-texts). |
+| `texts` | Tool texts worded for this metadata set, keyed like the tool text catalog: `<tool>.title`, `<tool>.description`, `<tool>.param.<name>` (the keys are in `src/tools/<category>/<module>.texts.ts`). Optional. See [Rewording tool texts](#rewording-tool-texts). |
 | `vocabularyTables` | Data files beside the profile, relative to it: curated label tables (`discipline`, `educationalContext`, `userRole`, `lrt`, `qualityFinding`, `universitySubject`), the content-type hierarchy a separately written content type draws from (`contentTypeHierarchy`) and the captions of the quality scales (`qualityScales`). Optional. See [Data files](#data-files). |
-| `collections` | Collection fields beyond title and description. `text: {property, write}` names an editorial running text on a collection (WLO: the compendium, `ccm:oeh_collection_compendium_text`). Optional; without it the instance has no collection text. See [Optional capabilities](#optional-capabilities). |
+| `collections` | Collection fields beyond title and description. `text: {content?, property?, write}` names where an editorial running text on a collection lives (WLO: the compendium, `ccm:ai_compendium` in the content store and `ccm:oeh_collection_compendium_text` as the ordinary property). Optional; without it the instance has no collection text. See [Optional capabilities](#optional-capabilities). |
 | `skills` | How skills and skill registries are recognised: `{property, skillValue, registryValue}`. Optional; without it the instance has no skills. |
 | `quality` | The quality aspects the instance records, keyed by aspect. Optional; without it no quality field is read or written. |
 | `search` | Search criteria beyond the dimensions, each measured. `sourceUrl: true`: `ccm:wwwurl` is accepted as a criterion. Optional; without it there is no lookup by source address. See [Optional capabilities](#optional-capabilities). |
@@ -149,12 +146,28 @@ written, and no request asks the repository for a property it does not have.
 **`collections.text`** — an editorial running text on a collection.
 
 ```json
-"collections": { "text": { "property": "ccm:oeh_collection_compendium_text", "write": true } }
+"collections": { "text": { "content": "ccm:ai_compendium", "property": "ccm:oeh_collection_compendium_text", "write": true } }
 ```
 
+The two keys name two stores, and at least one is required. `content` is a
+CONTENT property: edu-sharing 12.0 reads and writes it through
+`GET`/`PUT …/node/v1/nodes/-home-/{id}/property/content?property=…` (plain
+text, UTF-8). It is not in the node's metadata and not in the search index, and
+the repository answers "no text" with an empty 200. `property` is an ordinary
+property of the record: the store of an instance without that endpoint, and the
+fallback while texts have not moved. The server does not need to be told which
+the instance has — it probes the endpoint once per process (a read of
+`…/property/content?property=cm:title` on a node that does not exist: 400 where
+the endpoint exists, 404 where it does not; anything else counts as "not
+available" for that call and is asked again). Reading prefers a non-empty
+content text and falls back to the ordinary property; writing goes to the
+content store where the endpoint exists and to the ordinary property otherwise;
+removing clears both. A profile with only `property` behaves as before and never
+asks the content endpoint.
+
 `write` follows the same rule as a dimension: `true` only after a live write with
-read-back against that metadata set. The text is written through the node's
-property endpoint, because a metadata set need not declare it.
+read-back against that metadata set. The ordinary property is written through the
+node's property endpoint, because a metadata set need not declare it.
 
 **`search.sourceUrl`** — the metadata set accepts `ccm:wwwurl` as a search
 criterion, so a record can be found by its source address. Set it only after one
@@ -209,10 +222,13 @@ still accepted and has no effect). The rule is one table in
 | dimension `publisher` | `lookup_publishers` | | |
 
 Without `skills`, the skill-registry cache neither starts nor looks anything up
-per request, and no answer points at the registry tool. Two capabilities come from
+per request, and no answer points at the registry tool. Three capabilities come from
 the deployment rather than the profile: `get_url_text` is listed only when
-`TEXT_EXTRACTION_URL` is set, and `includeWikipedia` and `/api/wikipedia` go
-away together with `get_wikipedia_summary` when `DISABLED_TOOLS` names it.
+`TEXT_EXTRACTION_URL` is set, `includeWikipedia` and `/api/wikipedia` go
+away together with `get_wikipedia_summary` when `DISABLED_TOOLS` names it, and
+`start_flow`, `list_flows`, `flow_status` and `cancel_flow` (`bapiFlows`) are
+listed only when `BAPI_FLOWS` names at least one flow — a repository runs its
+b-api proxy or not, and which flows a person may start is the operator's call.
 `lookup_vocabulary` offers only the vocabularies the instance can list:
 licences and topic-page target groups always, each dimension with a vocabulary,
 and the university subjects and quality vocabularies where the profile brings them.
@@ -300,7 +316,7 @@ or a dimension's name that only fit this metadata set:
 }
 ```
 
-- The keys are those of the base catalog (`src/tools/<module>.texts.ts`); a text you
+- The keys are those of the base catalog (`src/tools/<category>/<module>.texts.ts`); a text you
   leave out keeps its base wording.
 - A `{placeholder}` may be moved or dropped, but only placeholders the base text has
   may be used, because the tool fills in no others.
@@ -358,7 +374,7 @@ profile: `tests/fixtures/tools-list.json` (WLO) and
 `tests/fixtures/tools-list.edu-sharing-default.json` (stock edu-sharing). On stock
 edu-sharing, `search_content`, `search_all` and `search_within_collection` offer only
 `learningResourceType` and `license`, `search_collections` offers no filter at all,
-and `create_content`/`update_content` offer none of the dimension parameters.
+and `create_content`/`update_content` offer `contentType`, `educationalContext`, `discipline` and `licenseKey` (`update_content` also `addDiscipline` and `addEducationalContext`), but no user-role parameter.
 
 **Not yet profile-dependent (planned):**
 
@@ -409,8 +425,9 @@ and `create_content`/`update_content` offer none of the dimension parameters.
 edu-sharing answers `200` to a metadata write it **discarded**, and whether it
 discards one depends on the metadata set. No measurement of the definition can
 reveal this, so only a live write with read-back can prove a dimension writable.
-`npm run test:live` holds such tests. They are staging-only today; extend them for
-the instance before you set `write: true`.
+`npm run test:live` holds such tests. They run only against the test instances listed
+in `LIVE_HOSTS` (`tests/live/guard.ts`); add the instance's test host there and run
+them before you set `write: true`.
 
 ## For developers: making code profile-aware
 
@@ -439,8 +456,9 @@ the instance before you set `write: true`.
 | `writeProperty(name)` | The property to write, or `undefined` if not writable. |
 | `writableVocabularies()` | `[{property, table}]` for writable dimensions whose written value comes from their vocabulary. |
 | `snapshotVocabulary(property)` | The snapshot entries of a property. |
-| `collectionTextProperty()` / `collectionTextOf(props)` | The collection text property, or the text a property bag carries; `undefined` without `collections.text`. |
-| `collectionTextWriteProperty()` | The collection text property where it may be written. |
+| `collectionTextProperty()` / `collectionTextContent()` | The ordinary / the content property of the collection text; `undefined` where the profile names none. |
+| `collectionTextOf(props)` | The ordinary-property text a property bag carries. Only `readCollectionText` (`services/compendium.ts`) reads a collection text; it knows both stores. |
+| `collectionTextWriteProperty()` / `collectionTextContentWriteProperty()` | The ordinary / the content property where it may be written. |
 | `skillMarker()` | `{property, skillValue, registryValue}`, or `undefined`. Code reads it through `skill-catalogue.ts` (`isSkillNode`, `isRegistryNode`, `markerCriterion`). |
 | `qualityAspect(name)` / `qualityAspects()` | The spec of one aspect, or all recorded aspects in fixed order. |
 | `sourceUrlSearchable()` | Whether `search.sourceUrl` is declared. |

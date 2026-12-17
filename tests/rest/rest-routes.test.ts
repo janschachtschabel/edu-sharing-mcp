@@ -504,7 +504,7 @@ for (const path of ['/api/collection?nodeId=missing', '/api/collection?nodeId=mi
     try {
       const r = await routeRestRequest('GET', path);
       assert.equal(r?.status, 404);
-      assert.deepEqual(r?.json, { error: 'Collection not found' });
+      assert.deepEqual(r?.json, { error: 'Collection not found', code: 'not_found' });
     } finally {
       mock.restore();
     }
@@ -596,4 +596,19 @@ test('routeRestRequest declines a target that will not parse', async () => {
 /** Same total contract as the static router for a missing target. */
 test('routeRestRequest declines when there is no target at all', async () => {
   assert.equal(await routeRestRequest('GET', undefined), null);
+});
+
+test('a failed REST call carries the same code as the MCP tools — a busy repository with its wait', async () => {
+  const mock = installFetchMock(() => ({ status: 503, json: {}, headers: { 'retry-after': '8' } }));
+  try {
+    const r = await routeRestRequest('GET', '/api/search?q=Optik');
+    assert.equal(r?.status, 500);
+    assert.deepEqual(r?.json, { error: 'Internal server error', code: 'upstream_busy', retryAfter: 8 });
+  } finally { mock.restore(); }
+});
+
+test('a REST request that is malformed says invalid_input beside its message', async () => {
+  const r = await routeRestRequest('GET', '/api/collection');
+  assert.equal(r?.status, 400);
+  assert.equal((r?.json as { code?: string }).code, 'invalid_input');
 });

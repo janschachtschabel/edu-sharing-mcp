@@ -36,17 +36,29 @@ import {
 } from './repo/repo-api.js';
 import { registerAuthTools } from './tools/system/auth.js';
 import { registerCurationContentTools } from './tools/curation/curation-content.js';
+import { registerCurationUpdateManyTool } from './tools/curation/curation-update-many.js';
+import { registerCurationSubmitManyTool } from './tools/curation/curation-submit-many.js';
+import { registerCurationAddManyTool } from './tools/curation/curation-add-many.js';
+import { registerCurationRemoveManyTool } from './tools/curation/curation-remove-many.js';
+import { registerCurationFulltextsTool } from './tools/curation/curation-fulltexts.js';
+import { registerCurationTreeTools } from './tools/curation/curation-tree.js';
+import { registerCurationDeleteEmptyTool } from './tools/curation/curation-delete-empty.js';
 import { registerCurationCollectionTools } from './tools/curation/curation-collections.js';
 import { registerCurationCompendiumTool } from './tools/curation/curation-compendium.js';
 import { registerCurationTopicPageTool } from './tools/curation/curation-topic-page.js';
 import { registerContentCountTool } from './tools/search/content-count.js';
+import { registerContentSearchManyTool } from './tools/search/content-search-many.js';
 import { registerFindByUrlTool } from './tools/search/find-by-url.js';
 import { registerCurationDeleteTools } from './tools/curation/curation-delete.js';
+import { registerBapiFlowTools } from './tools/bapi/bapi-flows.js';
+import { registerCurationDeleteOwnTool } from './tools/curation/curation-delete-own.js';
+import { registerCurationFulltextTool } from './tools/curation/curation-fulltext.js';
 import { registerCurationSuggestionTools } from './tools/curation/curation-suggestions.js';
 import { registerCurationDecisionTool } from './tools/curation/curation-decide.js';
 import { writeAuthChallenge } from './auth/oauth-metadata.js';
 import { registerWidgets } from './apps/resources.js';
 import { applyReadOnlyToolDefaults } from './apps/tool-defaults.js';
+import { codeSdkToolErrors } from './apps/sdk-tool-errors.js';
 import { SERVER_INSTRUCTIONS } from './apps/instructions.js';
 import { SERVER_NAME, SERVER_VERSION } from './server/server-identity.js';
 
@@ -90,6 +102,10 @@ export function createMcpServer({ issuer = null }: McpServerOptions = {}): McpSe
   // those would tell the host something untrue about when they can be called.
   applyReadOnlyToolDefaults(server);
 
+  // A call the SDK refuses before any handler runs (schema, unknown tool) gets
+  // a coded `structuredContent.error` like every other refusal.
+  codeSdkToolErrors(server);
+
   // Register the built Apps-SDK widget resources (if any) and get their `ui://`
   // URIs. Skipped gracefully when `dist-widgets/` is absent (e.g. tests / a
   // build without `build:widgets`) — tools then simply carry no widget _meta.
@@ -123,6 +139,7 @@ export function createMcpServer({ issuer = null }: McpServerOptions = {}): McpSe
   registerCollectionStatsTool(server);  // get_collection_stats
   registerCollectionOverviewTool(server); // get_collection_overview
   registerCollectionTreeListTool(server); // list_collection_tree
+  registerContentSearchManyTool(server); // search_content_many
   registerContentCountTool(server);     // count_content_matches
   registerFindByUrlTool(server);        // find_content_by_url (only where the source address is searchable)
   // Registered unconditionally: the skill search no longer NEEDS a configured
@@ -153,7 +170,14 @@ export function createMcpServer({ issuer = null }: McpServerOptions = {}): McpSe
   // invisibility is gone.
   const challenge = writeAuthChallenge(issuer);
   registerCurationContentTools(server, challenge);    // update_content, create_content, submit_content
+  registerCurationUpdateManyTool(server, challenge);  // update_contents — update_content for up to 200 records, one approval
+  registerCurationSubmitManyTool(server, challenge);  // submit_contents — submit_content for up to 200 records, one approval
+  registerCurationFulltextTool(server, challenge);    // attach_fulltext
+  registerCurationFulltextsTool(server, challenge);   // attach_fulltexts — attach_fulltext for up to 200 records, one approval
   registerCurationCollectionTools(server, challenge); // create/rename collection, add/remove material
+  registerCurationTreeTools(server, challenge);       // create_collection_tree — a whole tree of sub-collections, one approval
+  registerCurationAddManyTool(server, challenge);     // add_to_collections — add_to_collection for up to 200 pairs, one approval
+  registerCurationRemoveManyTool(server, challenge);  // remove_from_collections — remove_from_collection for up to 200 pairs, one approval
   registerCurationCompendiumTool(server, challenge);  // update_collection_text
   registerCurationTopicPageTool(server, challenge);   // set_topic_page — the one whose result is immediately public
   registerCurationSuggestionTools(server, challenge); // suggest_metadata, list_suggestions — proposals only
@@ -161,6 +185,9 @@ export function createMcpServer({ issuer = null }: McpServerOptions = {}): McpSe
   // Deleting comes last, so the destructive pair sits at the end of the list
   // rather than next to the tools that merely change a field.
   registerCurationDeleteTools(server, challenge);     // delete_content, delete_collection
+  registerCurationDeleteEmptyTool(server, challenge); // delete_collections — empty ones only, one approval
+  registerCurationDeleteOwnTool(server, challenge);   // delete_own_content
+  registerBapiFlowTools(server, challenge);           // list_flows, flow_status, cancel_flow (BAPI_FLOWS)
 
   return server;
 }

@@ -31,6 +31,8 @@ COPY public/ ./public/
 # Built-in metadata profiles (profile.ts reads profiles/<id>.json, one level
 # above dist/). Without them the server refuses to start: no profile loads.
 COPY profiles/ ./profiles/
+# Served at /openapi.yaml (src/rest/openapi.ts) — the one file of docs/ the image carries.
+COPY docs/openapi.yaml ./docs/openapi.yaml
 
 EXPOSE 3000
 

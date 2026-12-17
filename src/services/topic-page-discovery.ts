@@ -22,7 +22,8 @@ import {
 } from '../topic-page/topic-page-api.js';
 import { mapPool } from '../server/concurrency.js';
 import { log } from '../server/logger.js';
-import { findTopicPagesByQuery } from './topic-page.js';
+import { findTopicPagesByQuery, type TopicPageSearchPart } from './topic-page.js';
+import type { MissingPart } from './failure-code.js';
 
 // Mode B bound: each candidate costs one metadata fetch (plus one children
 // fetch when it has a page config), so cap the merged portal+keyword set.
@@ -174,7 +175,7 @@ async function enrichPage(group: EduNode[]): Promise<ThemePageInfo[]> {
 export async function collectThemePages(
   params: { collectionId?: string; withinCollectionId?: string; query?: string; maxResults?: number },
   filters: VariantFilters,
-): Promise<{ results: ThemePageInfo[]; queryType: string }> {
+): Promise<{ results: ThemePageInfo[]; queryType: string; missing?: MissingPart<TopicPageSearchPart>[] }> {
   const maxResults = params.maxResults ?? 5;
 
   // ── Mode A: Direct collection check ──────────────────────────────────
@@ -195,8 +196,8 @@ export async function collectThemePages(
   // The resolution core is shared with get_topic_page_content's one-step topic
   // path (services/topic-page.findTopicPagesByQuery).
   if (params.query?.trim()) {
-    const pages = await findTopicPagesByQuery(params.query, filters, MODE_B_CANDIDATE_MAX);
-    return { results: pages.slice(0, maxResults * 3), queryType: 'topic_pages_by_keyword' };
+    const { pages, missing } = await findTopicPagesByQuery(params.query, filters, MODE_B_CANDIDATE_MAX);
+    return { results: pages.slice(0, maxResults * 3), queryType: 'topic_pages_by_keyword', ...(missing ? { missing } : {}) };
   }
   // ── Mode C: List all Themenseiten (page_variant API) ─────────────────
   return {

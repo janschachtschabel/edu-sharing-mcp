@@ -5,6 +5,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { FILTER_REFUSAL_CODES, PART_CODES } from '../../services/failure-code.js';
 
 import { registerMcpTool } from '../../apps/register.js';
 import { oneLine } from '../../nodes/formatter.js';
@@ -27,7 +28,8 @@ export const countMatchesSchema = z.object({
   })),
   missing: z.array(z.object({
     part: z.string(),
-    code: z.enum(['unresolved_filter', 'unsupported_filter', 'timeout', 'forbidden', 'not_found', 'upstream_busy', 'upstream_error']),
+    code: z.enum([...FILTER_REFUSAL_CODES, ...PART_CODES]),
+    retryAfter: z.number().optional(),
     message: z.string().optional(),
   })),
 });

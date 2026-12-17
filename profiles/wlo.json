@@ -61,7 +61,7 @@
     "qualityScales": "vocabularies/wlo/quality-scales.json"
   },
   "collections": {
-    "text": { "property": "ccm:oeh_collection_compendium_text", "write": true }
+    "text": { "content": "ccm:ai_compendium", "property": "ccm:oeh_collection_compendium_text", "write": true }
   },
   "skills": {
     "property": "ccm:oeh_extendedType",
@@ -85,6 +85,8 @@
     "relevance": { "property": "ccm:oeh_quality_relevancy_for_education", "kind": "scale", "write": true }
   },
   "texts": {
+    "error.upstream_busy": "WirLernenOnline ist gerade ausgelastet. Bitte in {retryAfter} s erneut versuchen.",
+    "error.timeout": "WirLernenOnline hat nicht rechtzeitig geantwortet; ein erneuter Versuch kann helfen.",
     "search_content.param.learningResourceType":
       "Resource type: e.g. \"Arbeitsblatt\", \"Video\", \"Unterrichtsplan\", \"Interaktives Medium\", or URI. If omitted and the query names an unambiguous medium (Video, Arbeitsblatt, Übung, Bild, Simulation, Podcast), that type is derived automatically and disclosed in the answer.",
     "search_all.param.learningResourceType":

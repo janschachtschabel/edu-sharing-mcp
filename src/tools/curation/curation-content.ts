@@ -16,7 +16,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { toolError } from '../shared.js';
 import { requireWrite, writeMode } from '../../services/write/credential-gate.js';
 import { buildChangeSet } from '../../services/write/change-set.js';
 import { updateNodeMetadata, readWriteBaseline } from '../../services/write/nodes.js';
@@ -24,10 +23,13 @@ import { checkReviewReceiver, createContentNode, resolveCreateParent, submitForR
 import { REVIEW_RECEIVER } from '../../repo/repo-config.js';
 import { resolveContentSource, resolveFileUpload, describeUpload } from '../../services/write/content-source.js';
 import { contentStateOf, uploadContent, type UploadOutcome } from '../../services/write/content-upload.js';
+import type { ToolResult } from '../../apps/register.js';
 import { findByTitle } from '../../services/write/duplicates.js';
 import { INBOX_ID } from '../../repo/repo-config.js';
 import { verifyWrite } from '../../services/write/verify.js';
 import { getNodeMetadata } from '../../repo/repo-node.js';
+import { isCollectionNode } from '../../nodes/node-kind.js';
+import { titleOn } from '../../services/write/collection-fields.js';
 import { flattenText, sanitizeText } from '../../text/text-sanitize.js';
 import {
   registerCurationTool,
@@ -40,12 +42,14 @@ import {
   unverifiedReply,
   desiredFromChangeSet,
   errorText,
+  writeFailedText,
   prependText,
   recordTitle,
   isUpstreamTimeout,
   timeoutOrError,
+  candidatesField,
 } from './curation-shared.js';
-import { CONTENT_FIELDS, UNWRITABLE_PARAMS, fieldSchema, confirmTokenSchema } from './curation-fields.js';
+import { ADD_FIELDS, CONTENT_FIELDS, UNWRITABLE_PARAMS, unknownKeysReason, addSchema, fieldSchema, confirmTokenSchema } from './curation-fields.js';
 import { dimensionLabel, hideParams } from '../profile-params.js';
 import { writeProperty, type Dimension } from '../../profile/profile.js';
 import { toolText } from '../tool-text.js';
@@ -53,6 +57,7 @@ import { toolText } from '../tool-text.js';
 const updateSchema = () => ({
   nodeId: z.string().describe(toolText('update_content.param.nodeId')),
   ...fieldSchema(),
+  ...addSchema(),
   // The same file surface as the create tool. Optional here and independent of
   // the metadata fields: a call may change only metadata, only the file, or both.
   content: z.string().optional()
@@ -143,6 +148,7 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
     description:
       toolText('update_content.description', { dimensions: writableDimensionList() }),
     ...hideParams(updateSchema(), UNWRITABLE_PARAMS),
+    openInput: true,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     // Not `noauth`: this tool refuses a caller without an identity.
     handler: async (params: Record<string, unknown>) => {
@@ -150,30 +156,23 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         requireWrite();
 
         const nodeId = String(params['nodeId'] ?? '');
-        const collected = collectDesired(params, CONTENT_FIELDS);
-        if (!collected.ok) return rejectionReply(collected.reasons);
+        const unknown = unknownKeysReason(params, Object.keys(updateSchema()));
+        if (unknown) return errorText('invalid_input', unknown);
+        const collected = collectDesired(params, CONTENT_FIELDS, ADD_FIELDS);
+        if (!collected.ok) return rejectionReply(collected.reasons, candidatesField(collected.candidates));
         const carriesFile = typeof params['content'] === 'string' || typeof params['fileBase64'] === 'string';
         // A file alone IS a change. Without this the tool would refuse "just
         // replace the content", which is the main reason the file path exists
         // on an existing record at all.
         if (Object.keys(collected.desired).length === 0 && !carriesFile) {
-          return {
-            content: [{ type: 'text' as const, text: 'Es wurde kein zu änderndes Feld angegeben.' }],
-            isError: true,
-          };
+          return errorText('invalid_input', 'Es wurde kein zu änderndes Feld angegeben.');
         }
 
         const node = await getNodeMetadata(nodeId);
         if (!node) {
           // The id is echoed back sanitized: it came from the caller, and this
           // text goes to the model.
-          return {
-            content: [{
-              type: 'text' as const,
-              text: `Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`,
-            }],
-            isError: true,
-          };
+          return errorText('not_found', `Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
         }
 
         // A collection listing hands out REFERENCE ids, so this is the ordinary
@@ -182,7 +181,7 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         // will be written — the reference's own view diverges once it has been
         // written to directly (F2).
         const baseline = await readWriteBaseline(node, nodeId);
-        if (!baseline.ok) return errorText(baseline.reason);
+        if (!baseline.ok) return errorText('upstream_error', baseline.reason);
         const { target, before, node: targetNode } = baseline;
 
         const commit = params['commit'] === true;
@@ -198,7 +197,7 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
             fileBase64: typeof params['fileBase64'] === 'string' ? params['fileBase64'] : undefined,
           },
         );
-        if (!resolved.ok) return errorText(resolved.reason);
+        if (!resolved.ok) return errorText('invalid_input', resolved.reason);
         const file = resolved.file;
 
         // Both extras belong in the change set, and for the same reason: the
@@ -223,6 +222,9 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         // built: deciding later would move the write to a record the preview
         // never named.
         const cs = buildChangeSet(target.targetId, 'content', before, collected.desired, {
+          added: collected.added,
+          // Names the record that is written by the title of its own kind.
+          subject: { collection: isCollectionNode(targetNode), title: titleOn(targetNode, before) },
           ...(extras.length ? { action: extras.join(' ') } : {}),
           ...(target.redirected ? { redirectedFrom: target.requestedId } : {}),
         });
@@ -258,7 +260,7 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         // A file-only call has no fields to report on: "Es gab nichts zu
         // ändern" under a replaced file contradicts the line above it.
         if (upload && cs.changes.length === 0) {
-          return { content: [{ type: 'text' as const, text: note }], ...(uploadFailed ? { isError: true } : {}) };
+          return uploadFailed ? uploadError(upload, note) : { content: [{ type: 'text' as const, text: note }] };
         }
 
         let report;
@@ -269,7 +271,10 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         }
         if (!note) return report;
         const combined = prependText(report, note);
-        return uploadFailed ? { ...combined, isError: true } : combined;
+        if (!uploadFailed) return combined;
+        // The upload decides the code: it is the part that did not land, and
+        // the metadata outcome stays readable in the text below it.
+        return { ...uploadError(upload, note), content: combined.content };
       } catch (err) {
         return timeoutOrError('Der Datensatz konnte nicht bearbeitet werden', err,
           `Ob die Änderung an „${sanitizeText(String(params['nodeId'] ?? ''))}“ gespeichert wurde, ist offen`);
@@ -289,9 +294,9 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         requireWrite();
 
         const collected = collectDesired(params, CONTENT_FIELDS);
-        if (!collected.ok) return rejectionReply(collected.reasons);
+        if (!collected.ok) return rejectionReply(collected.reasons, candidatesField(collected.candidates));
         const title = collected.desired['cclom:title']?.[0];
-        if (!title) return errorText('Zum Anlegen wird mindestens ein Titel benötigt.');
+        if (!title) return errorText('invalid_input', 'Zum Anlegen wird mindestens ein Titel benötigt.', { field: 'title' });
 
         const resolved = resolveContentSource({
           title,
@@ -300,7 +305,7 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
           contentFormat: typeof params['contentFormat'] === 'string' ? params['contentFormat'] : undefined,
           fileBase64: typeof params['fileBase64'] === 'string' ? params['fileBase64'] : undefined,
         });
-        if (!resolved.ok) return errorText(resolved.reason);
+        if (!resolved.ok) return errorText('invalid_input', resolved.reason);
         const source = resolved.source;
         const file = source.kind === 'file' ? source.file : undefined;
 
@@ -345,13 +350,14 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
           ...(file ? { file } : {}),
         });
         if (result.status === 'duplicate') {
-          return errorText(
+          return errorText('rejected',
             `Es gibt bereits einen Datensatz für diese URL: „${sanitizeText(result.existing.title)}“ ` +
               `(${result.existing.nodeId}). Es wurde nichts angelegt — bitte diesen bearbeiten statt einen zweiten anzulegen.`,
+            { reason: 'duplicate', existingNodeId: result.existing.nodeId },
           );
         }
         if (result.status === 'failed') {
-          return errorText(`Der Datensatz konnte nicht angelegt werden: ${result.detail}`);
+          return writeFailedText(`Der Datensatz konnte nicht angelegt werden: ${result.detail}`, result.detail);
         }
 
         // The metadata step ran against the new node, so the read-back has to
@@ -371,13 +377,14 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         // Nothing upstream happens before the token is redeemed, so any abort
         // here interrupted a write that may well have completed.
         if (isUpstreamTimeout(err)) {
-          return errorText(
+          return errorText('timeout',
             'Die Antwort des Repositories kam nicht rechtzeitig. Ob der Datensatz angelegt wurde, ist damit ' +
               'unklar — der Abbruch trifft die Antwort, nicht die Arbeit. Bitte den Aufruf erneut ausführen: ' +
               'Gibt es den Datensatz zu dieser URL bereits, wird er mit seiner ID genannt, statt einen zweiten anzulegen.',
+            { outcomeOpen: true },
           );
         }
-        return toolError('Der Datensatz konnte nicht angelegt werden', err);
+        return timeoutOrError('Der Datensatz konnte nicht angelegt werden', err, 'Ob der Datensatz angelegt wurde, ist offen');
       }
     },
   });
@@ -402,20 +409,20 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
         // both are refused before a preview offers the step.
         const receiverState = await checkReviewReceiver();
         if (receiverState === 'unset') {
-          return errorText(
+          return errorText('rejected',
             'Für dieses Repository ist keine redaktionelle Prüfung eingerichtet: der Betreiber hat keinen ' +
               'Empfänger hinterlegt (REVIEW_RECEIVER). Der Datensatz wurde nicht eingereicht.',
           );
         }
         if (receiverState === 'missing') {
-          return errorText(
+          return errorText('rejected',
             `Der eingerichtete Empfänger „${sanitizeText(REVIEW_RECEIVER)}“ existiert in diesem Repository nicht. ` +
               'Eine Einreichung würde dort niemand sehen, deshalb wurde nichts eingereicht.',
           );
         }
 
         const node = await getNodeMetadata(nodeId);
-        if (!node) return errorText(`Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+        if (!node) return errorText('not_found', `Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
 
         // The note and the receiver are IN the action, which means they are in
         // the preview and in the token's fingerprint. Without that, an approval for "submit this
@@ -448,17 +455,18 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
             // The measured failure this read-back exists for: the call succeeds
             // and the record shows no submission. "Eingereicht" would leave a
             // draft in nobody's queue while the user believes an editor has it.
-            return errorText(
+            return errorText('write_unverified',
               'Das Einreichen wurde mit Erfolg beantwortet, der Datensatz zeigt danach aber keinen ' +
                 'Workflow-Status. Er wurde also NICHT eingereicht — bitte die Rechte an diesem Datensatz prüfen.',
             );
           case 'unverified':
-            return errorText(
+            return errorText('write_unverified',
               `Das Einreichen wurde abgeschickt, konnte danach aber nicht überprüft werden. Ob der Datensatz ` +
                 `in der Redaktions-Warteschlange liegt, ist damit offen. (${outcome.detail})`,
+              { outcomeOpen: true },
             );
           default:
-            return errorText(`Das Einreichen ist fehlgeschlagen: ${outcome.detail}`);
+            return writeFailedText(`Das Einreichen ist fehlgeschlagen: ${outcome.detail}`, outcome.detail);
         }
       } catch (err) {
         return timeoutOrError('Der Datensatz konnte nicht eingereicht werden', err,
@@ -466,4 +474,15 @@ export function registerCurationContentTools(server: McpServer, challenge: Write
       }
     },
   });
+}
+
+/**
+ * The error answer for a content upload that did not land: refused by the
+ * repository (code and `outcomeOpen` from its status), accepted and not visible
+ * in the record (`write_unverified`, closed), or not settled by the read-back
+ * (`write_unverified`, open).
+ */
+function uploadError(upload: Exclude<UploadOutcome, { status: 'stored' }>, note: string): ToolResult {
+  if (upload.status === 'failed') return writeFailedText(note, upload.detail);
+  return errorText('write_unverified', note, { outcomeOpen: upload.status === 'unverified' });
 }

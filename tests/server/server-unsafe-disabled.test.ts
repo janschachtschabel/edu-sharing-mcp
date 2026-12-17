@@ -36,8 +36,8 @@ wloTest('DISABLE_UNSAFE_TOOLS=all removes get_url_text and nothing else', async 
     ]) {
       assert.equal(names.includes(kept), true, `${kept} must survive the switch`);
     }
-    // 31 read tools + the curation tools, which the switch does not touch.
-    assert.equal(names.length, 31 + CURATION_TOOLS.length, 'exactly one tool was removed');
+    // 32 read tools + the curation tools, which the switch does not touch.
+    assert.equal(names.length, 32 + CURATION_TOOLS.length, 'exactly one tool was removed');
   } finally { await client.close(); }
 });
 

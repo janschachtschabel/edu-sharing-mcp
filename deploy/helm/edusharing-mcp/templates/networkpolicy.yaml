@@ -1,0 +1,13 @@
+{{- /*
+Common Lib NetworkPolicy (IT rules §5), ingress only — egress is IT open point 5.
+API: the clients (networkPolicy.clients, default the b-api) and, when an
+Ingress is on, the ingress controller. Management (/health, /ready, /metrics):
+Prometheus. Off unless global.cluster.networkPolicy.enabled or
+networkPolicy.enabled.
+*/}}
+{{- $api := list "clients" }}
+{{- if .Values.ingress.enabled }}{{ $api = append $api "ingress" }}{{ end }}
+{{- include "edusharing_common_lib.networkpolicy" (dict "context" . "rules" (list
+      (dict "ports" (list "api") "from" $api)
+      (dict "ports" (list "management") "from" (list "prometheus"))
+)) }}

@@ -17,6 +17,7 @@
  * `person.authorityName`, which is `esguest` for anyone not logged in.
  */
 
+import { logAccount } from '../server/log-privacy.js';
 import { BASE_URL, REPOSITORY_URL } from '../repo/repo-config.js';
 import { repoFetch } from '../repo/repo-fetch.js';
 import { readJson } from '../repo/read-json.js';
@@ -69,6 +70,41 @@ export async function checkIdentity(): Promise<Identity> {
   }
 }
 
+/** Who the current login is, as the repository names it, and where its home folder is. */
+export interface OwnArea {
+  /** The authority in full, lower-cased — a comparison key, never shown or logged. */
+  account: string;
+  /** The id of the login's home folder (what `-userhome-` resolves to). */
+  home: string;
+}
+
+/**
+ * The current login's account and home folder, read from
+ * `/iam/v1/people/-home-/-me-` (`authorityName`, `homeFolder.id`) in one call.
+ *
+ * Unlike `checkIdentity` the authority is NOT passed through `sanitizeText`:
+ * that caps the length, and two long account names agreeing up to the cap
+ * would compare equal. The value is a comparison key against `cm:creator`
+ * (measured 2026-11-20: the creator is this authority) and leaves this module
+ * only for that comparison. Compared without case, as the repository treats
+ * account names. `null` when the answer is missing, the guest, or names no
+ * home — "own" is never decided without both.
+ */
+export async function readOwnArea(): Promise<OwnArea | null> {
+  try {
+    const res = await repoFetch(`${BASE_URL}/iam/v1/people/-home-/-me-`);
+    if (!res.ok) return null;
+    const data = await readJson<{ person?: { authorityName?: unknown; homeFolder?: { id?: unknown } } }>(res, 'readOwnArea');
+    const authority = typeof data?.person?.authorityName === 'string' ? data.person.authorityName.trim() : '';
+    const home = typeof data?.person?.homeFolder?.id === 'string' ? data.person.homeFolder.id : '';
+    if (!authority || authority === ANONYMOUS_AUTHORITY || !home) return null;
+    return { account: authority.toLowerCase(), home };
+  } catch (err) {
+    log.warn('own area not readable', { error: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
+}
+
 /**
  * Boot-time check of the CONFIGURED service account, logged for the operator.
  *
@@ -110,13 +146,18 @@ export async function verifyConfiguredCredential(repositoryUrl: string = REPOSIT
 
   const id = await checkIdentity();
   if (id.authenticated) {
-    log.info('repository credential verified', { configuredAs: cred.label, authority: id.authority });
+    log.info('repository credential verified', {
+      configuredAs: logAccount(cred.label), ...(id.authority ? { authority: logAccount(id.authority) } : {}),
+    });
   } else {
     log.warn(
       'repository credential is configured but NOT accepted — every upstream call will fail with 401 and the ' +
       'server can answer nothing at all, not even public content. Remove the credentials to run anonymously, ' +
       'or fix SERVICE_USER/SERVICE_PASSWORD. A "#" in an unquoted password truncates it silently.',
-      { configuredAs: cred.label, authority: id.authority ?? 'rejected or repository unreachable' },
+      {
+        configuredAs: logAccount(cred.label),
+        ...(id.authority ? { authority: logAccount(id.authority) } : { verdict: 'rejected or repository unreachable' }),
+      },
     );
   }
   return { checked: true, ok: id.authenticated, authority: id.authority };

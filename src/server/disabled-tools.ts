@@ -2,7 +2,9 @@
  * disabled-tools.ts – The operator's switch for removing tools from the server.
  *
  * `DISABLED_TOOLS` is a comma/space separated list of tool names. An entry
- * ending in `*` is a prefix pattern, so `delete_*` removes both delete tools.
+ * ending in `*` is a prefix pattern, so `delete_*` removes all four delete
+ * tools (`delete_content`, `delete_collection`, `delete_collections`,
+ * `delete_own_content`).
  * Unlike `DISABLE_UNSAFE_TOOLS` it applies to any tool, safe or not.
  *
  * Leaf module: no project imports, so the rule is testable without a server.

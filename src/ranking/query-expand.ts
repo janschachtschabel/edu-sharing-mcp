@@ -115,7 +115,9 @@ export function expandQuery(query: string): QueryVariant[] {
   const variants: QueryVariant[] = [];
 
   variants.push({ label: `full:"${trimmed}"`, weight: 1.0, criteria: [{ property: 'ngsearchword', values: [trimmed] }] });
-  variants.push({ label: `title:"${trimmed}"`, weight: 0.95, criteria: [{ property: 'cclom:title', values: [trimmed] }] });
+  // No title variant: ngsearch refuses `cclom:title` as a criterion (HTTP 400,
+  // measured 2026-12-14 on stock, WLO staging and 12.0), and the full-text
+  // variant above already matches titles.
 
   if (significantTerms.length > 0) {
     variants.push({ label: `kw:${significantTerms.join(',')}`, weight: 0.9, criteria: [{ property: 'cclom:general_keyword', values: significantTerms }] });
@@ -135,22 +137,23 @@ export function expandQuery(query: string): QueryVariant[] {
   // variant cannot be trimmed by MAX_VARIANTS, which would make it useless
   // precisely when it is the only variant returning anything at all.
   //
-  // It does take the last slot from the synonym variant whenever framing words
-  // are present ("Arbeitsblatt zu KI" no longer expands KI). That trade is
-  // deliberate and measured: the synonym variant is built from the WHOLE query,
-  // so in exactly this case it would have read `syn:"arbeitsblatt zu künstliche
-  // intelligenz"` — still carrying the framing noun, still answering nothing.
-  // A dead variant is exchanged for one that recovers 0 → 9 records. Raising
-  // MAX_VARIANTS instead would cost every search another upstream call.
+  // Where it is emitted, the synonym variant is not ("Arbeitsblatt zu KI" does
+  // not expand KI) — see below. A dead variant is exchanged for one that
+  // recovers 0 → 9 records (measured).
   const topicTerms = contentTerms.filter(t => !REQUEST_FRAMING.has(t.toLowerCase()));
   if (topicTerms.length > 0 && topicTerms.length < contentTerms.length) {
     const topic = topicTerms.join(' ');
     variants.push({ label: `topic:"${topic}"`, weight: 0.92, criteria: [{ property: 'ngsearchword', values: [topic] }] });
   }
 
+  // Synonyms are expanded from the WHOLE query. Where framing words were found
+  // (the topic variant above), that query still carries them, so a synonym
+  // variant would read `syn:"arbeitsblatt zu künstliche intelligenz"` and match
+  // nothing — it would only cost a request.
+  const framed = variants.some(v => v.label.startsWith('topic:'));
   const queryLower = trimmed.toLowerCase();
   const synonymQueries = new Set<string>();
-  for (const [term, synonyms] of Object.entries(SYNONYM_MAP)) {
+  for (const [term, synonyms] of framed ? [] : Object.entries(SYNONYM_MAP)) {
     // Match on word boundaries (umlaut-aware) so a key like "klima" does NOT
     // fire inside "klimawandel", and the replace can't corrupt a substring
     // (the old `.replace(term, syn)` turned "geographie" → "geographiegrafie").

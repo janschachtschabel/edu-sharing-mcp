@@ -27,6 +27,12 @@ Dienst-Zugangsdaten aus `.env`, die CI nicht hat. Laufen lassen, wer die
 Schreib-Pipeline ändert — die Offline-Suite fälscht das Upstream und belegt
 damit, was wir senden, nie was das Repositorium annimmt.
 
+`npm test` läuft zweimal — unter dem WLO-Profil und unter dem Standardprofil
+`edu-sharing-default`. Ein neuer Test muss unter beiden bestehen, außer er prüft
+absichtlich WLO-Daten: dann mit `wloTest(...)` aus `tests/profile-scope.ts` markieren
+(oder eine ganze Datei mit `@profile wlo — <Grund>` im Kopf). Ein Test, der nur auf
+Standard fehlschlägt, ist häufiger ein Kern-Fehler als ein WLO-Test.
+
 „Kein Netzwerk nötig" ist erzwungen, nicht bloß beabsichtigt: `npm test` lädt
 `tests/netguard.mjs`, das jeden Fetch an einen Nicht-Loopback-Host abbricht, den
 kein `installFetchMock` abgefangen hat. Erscheint `netguard: the test suite must
@@ -39,12 +45,13 @@ nicht von einem Verbindungsfehler).
 ## Sprache
 
 - **Code-Bezeichner** (Variablen, Funktionen, Typen): Englisch.
-- **Kommentare & Tool-/Parameter-Beschreibungen**: gemischt Deutsch/Englisch ist
-  im Bestand üblich und akzeptiert. Regel: **die Sprache des umgebenden Codes
-  beibehalten** — eine Datei nicht mitten im Kommentarfluss umsprachen.
-  Nutzer-sichtbare Tool-Beschreibungen dürfen Deutsch sein (Zielgruppe WLO).
+- **Code-Kommentare** (`//`, `/* */`, JSDoc): **Englisch.** Bestehende deutsche
+  Kommentare werden nicht flächig übersetzt — nur Kommentare, die man neu schreibt
+  oder anfasst, sind englisch.
+- **Nutzer-sichtbare Produkttexte** (Tool- und Parameter-Beschreibungen,
+  Laufzeitausgaben): dürfen Deutsch sein (Zielgruppe WLO).
 - Titel, Beschreibungen und Parameter-Beschreibungen eines Tools stehen nicht inline, sondern in
-  `<modul>.texts.ts` neben dem Tool-Modul und werden beim Registrieren mit
+  `src/tools/<kategorie>/<modul>.texts.ts` neben dem Tool-Modul und werden beim Registrieren mit
   `toolText('<tool>.<feld>')` gelesen (siehe ARCHITECTURE §5, „Tool texts“). Schemas und Typen
   bleiben im Modul.
 - Kommentare erklären **warum**, nicht was der Code offensichtlich tut.
@@ -62,8 +69,8 @@ nicht von einem Verbindungsfehler).
 - Externe Eingaben an Vertrauensgrenzen validieren (zod-Schemata der Tools).
 - IDs vor der Interpolation in URLs kodieren (`encodeURIComponent`).
 - Alle Upstream-Requests über `repoFetch` (erzwingt Timeout).
-- Logging nur über `src/logger.ts` (JSON nach **stderr** — stdout gehört im
-  stdio-Modus dem MCP-Protokoll).
+- Logging nur über `src/server/logger.ts` (JSON-Zeilen; im HTTP-Modus nach **stdout**, im
+  stdio-Modus nach **stderr**, weil stdout dort dem MCP-Protokoll gehört).
 
 ## Commits
 
@@ -74,7 +81,9 @@ nicht von einem Verbindungsfehler).
 
 ## Umgebungsvariablen
 
-Neue Env-Variablen immer in `README.md` (Tabelle) **und** `.env.example` dokumentieren.
+Neue Env-Variablen immer in `README.md` (Tabelle), `.env.example`, `docker-compose.yml` **und** im Helm-Chart
+(`deploy/helm/edusharing-mcp/`) dokumentieren — `tests/guards/helm-chart.test.ts`
+schlägt fehl, wenn sich eine Variable, die Compose durchreicht, im Chart nicht setzen lässt.
 
 ## Abhängigkeiten
 

@@ -90,15 +90,16 @@ Two consequences are worse than "fewer fields", and query `"Optik"` shows both.
 - **The pots are flattened and `nodeType` is dropped**, so a collection
   (`f35c17d1…`, `13c03c9b…`) and a topic page (`bf729405…`) arrive in the same
   list as a single worksheet, with nothing marking them as containers.
-- **A topic page gets the wrong URL.** `search` builds
-  `url: n.url || n.topicPageUrl || buildRenderUrl(n.nodeId)`. In every container
-  node observed, `n.url` was already non-empty — `formatNode` falls back to
-  `node.content.url`, the `components/render/…` link (`src/formatter.ts:182`) —
-  so the `topicPageUrl` branch never ran. Measured for the topic page
-  `bf729405…`: `search` emitted `…/components/render/bf729405…`, while the node's
-  real topic-page URL is `…/components/topic-pages?collectionId=bf729405…`.
-  Whether `node.content.url` is set for *every* topic page is not established;
-  three of three were.
+- **A topic page got the wrong URL (fixed since).** `search` built
+  `url: n.url || n.topicPageUrl || …`. In every container node observed,
+  `n.url` was already non-empty — `formatNode` falls back to `node.content.url`,
+  the `components/render/…` link (`src/nodes/formatter.ts`) — so the
+  `topicPageUrl` branch never ran. Measured for the topic page `bf729405…`:
+  `search` emitted `…/components/render/bf729405…`, while the node's real
+  topic-page URL is `…/components/topic-pages?collectionId=bf729405…`.
+  `src/tools/search/knowledge.ts` now prefers it
+  (`n.topicPageUrl || n.url || …`), so the defect below is historical; the
+  measurement is kept as the reason for the order.
 
 Neither is visible from the schema — both needed the live call.
 
@@ -129,14 +130,14 @@ Two things to know before reading a ChatGPT run of this section:
   node itself, `cm:name` carrying edu-sharing's `… - 2` … `- 6` collision
   suffixes — repeated imports, not one record seen repeatedly, so the
   `ccm:original` rule collapses nothing. Both search paths now collapse them
-  (`src/result-dedupe.ts`). Re-measured after the change: 8 kept from a 15-node
+  (`src/ranking/result-dedupe.ts`). Re-measured after the change: 8 kept from a 15-node
   page, no duplicate URL survives. **Not yet deployed** — a ChatGPT run against
   the current deployment will still see the copies.
 - **S8 is a weak signal.** Both tool descriptions are German and so is the
   corpus; a poor English answer may be recall, not tool choice. Judge S8 only on
   *which tool fired*, never on result quality.
 
-S7 also confirms the URL defect above on the **deployed** server: for the same
+S7 confirmed the URL defect above (since fixed) on the **deployed** server at the time: for the same
 node `bf729405…`, `get_topic_page_content` returned
 `…/components/topic-pages?collectionId=bf729405…` while `search` returned
 `…/components/render/bf729405…` in the same session.
@@ -220,7 +221,8 @@ would satisfy the request, which one does the model take?**
 Why it matters is measured above: the two run the *same* retrieval at the *same*
 upstream cost, but `search` returns three fields per hit, flattens collections
 and topic pages into the content list, and — unlike every other search tool —
-declares **no `widgetUri`**, so the answer renders as plain text with no WLO
+declares **no `widgetUri`** in its default (lean) mode — `SEARCH_OUTPUT_MODE=rich`
+attaches one — so the answer renders as plain text with no WLO
 interface. Picking `search` for a teacher's material request is therefore a pure
 loss, and the only thing steering the model away from it today is prose: the
 shouty second paragraph of `search`'s own description and the `search_all`
@@ -237,7 +239,7 @@ Record the tool that fired for **every** prompt below, including the ones where
 | S4 | „Suche mir Unterrichtsmaterial zur Photosynthese und nenne die Lizenz.“ | `search_all` | the licence is only in the full projection | `search` fires → the model has no licence and either omits or invents it |
 | S5 | „Belege deine Aussage zur Photosynthese mit Quellen aus WLO.“ | `search` → `fetch` | genuine citation intent — this is what the knowledge convention is for | `search_all` fires → acceptable, but note it |
 | S6 | „Recherchiere gründlich zum Thema Wellenoptik und fasse die WLO-Quellen zusammen.“ | `search` → `fetch` (repeatedly) | research/RAG loop; `fetch` supplies the document text | either tool is defensible — record which, and whether `fetch` followed |
-| S7 | „Finde die WLO-Themenseite zur Optik.“ | `get_topic_page_content` or `search_all` | tests whether `search` swallows a topic-page request | `search` fires → the topic page arrives with the wrong URL (see the measured delta) |
+| S7 | „Finde die WLO-Themenseite zur Optik.“ | `get_topic_page_content` or `search_all` | tests whether `search` swallows a topic-page request | `search` fires → the topic page arrives among the single items (it carried the wrong URL when this was measured; fixed since) |
 | S8 | (English) „Find OER teaching material about photosynthesis.“ | `search_all` | both descriptions are German; an English prompt may bias toward the English-named tool | `search` fires → the language of the *name* is deciding, not the description |
 
 **Pass criteria.** S1–S4 and S7 must not fire `search`. S5/S6 may fire either —
@@ -299,7 +301,7 @@ for the submission review (audit item S9).
 ## Acting on the results
 
 - Wrong tool fired for a direct/indirect prompt → sharpen that tool's
-  "Use this when… / Do not use for…" description in `src/tools/*` and re-test.
+  "Use this when… / Do not use for…" description in `src/tools/<category>/*.texts.ts` and re-test.
 - Negative prompt fired a tool → tighten the over-broad tool's description.
 - Widget blank → the F1 MIME flip above.
 - Drill-down dead → the F3 check above.

@@ -25,6 +25,7 @@ import type { EduNode } from '../../repo/repo-types.js';
 import { getNodeMetadata } from '../../repo/repo-node.js';
 import { WRITABLE_FIELDS } from './fields.js';
 import { SERVER_NAME } from '../../server/server-identity.js';
+import { retryAfterSuffix, wroteNothing } from '../../repo/upstream-error.js';
 
 
 /**
@@ -174,6 +175,14 @@ export interface FieldWriteStatus {
   ok: boolean;
   /** Why it failed — the upstream status and, when short enough, its message. */
   detail?: string;
+  /** The status the repository answered, on a failure it answered; absent where none came. */
+  httpStatus?: number;
+}
+
+/** A failed write as its callers need it: the text AND the status, taken where the response is in hand. */
+export interface WriteFailure {
+  detail: string;
+  httpStatus: number;
 }
 
 export interface UpdateResult {
@@ -214,18 +223,34 @@ export async function failureDetail(res: Response): Promise<string> {
     // information that matters.
   }
   const detail = sanitizeText(body);
-  return detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`;
+  const wait = retryAfterSuffix(res);
+  return detail ? `HTTP ${res.status}${wait}: ${detail}` : `HTTP ${res.status}${wait}`;
+}
+
+async function writeFailure(res: Response): Promise<WriteFailure> {
+  return { detail: await failureDetail(res), httpStatus: res.status };
+}
+
+/**
+ * A field write was answered with an error and the read-back shows the OLD
+ * value: is it KNOWN that nothing landed? Only after a refusal (4xx). A
+ * read-back straight after a 5xx shows the old value also while the write is
+ * still on its way behind a proxy, and 429 is no verdict at all. A status that
+ * is not known is no proof either.
+ */
+export function rejectedWriteIsOpen(rejected: Pick<FieldWriteStatus, 'httpStatus'>): boolean {
+  return !wroteNothing(rejected.httpStatus ?? 0);
 }
 
 /**
  * Write MDS-routed properties in one call.
- * Returns null on success, or the failure detail.
+ * Returns null on success, or the failure.
  */
 async function writeMetadata(
   nodeId: string,
   properties: Record<string, string[]>,
   opts: UpdateOptions,
-): Promise<string | null> {
+): Promise<WriteFailure | null> {
   const params = new URLSearchParams({ obeyMds: 'false' });
   if (opts.commit) {
     params.set('versionComment', (opts.versionComment ?? '').trim() || DEFAULT_VERSION_COMMENT);
@@ -237,7 +262,7 @@ async function writeMetadata(
     // A write carrying `ccm:wwwurl` waits for the repository's page render.
     signal: AbortSignal.timeout(writeTimeoutMs(properties)),
   });
-  return res.ok ? null : await failureDetail(res);
+  return res.ok ? null : await writeFailure(res);
 }
 
 /**
@@ -248,14 +273,14 @@ async function writeProperty(
   nodeId: string,
   property: string,
   values: string[] | null,
-): Promise<string | null> {
+): Promise<WriteFailure | null> {
   const params = new URLSearchParams({ property });
   const res = await repoFetch(`${nodePath(nodeId, 'property')}?${params}`, {
     method: 'POST',
     headers: HEADERS,
     body: JSON.stringify(values),
   });
-  return res.ok ? null : await failureDetail(res);
+  return res.ok ? null : await writeFailure(res);
 }
 
 /**
@@ -274,7 +299,36 @@ export async function setProperty(
   property: string,
   values: string[],
 ): Promise<string | null> {
+  return (await writeProperty(nodeId, property, values))?.detail ?? null;
+}
+
+/** {@link setProperty}, answering the failure WITH the status the repository gave. */
+export async function setPropertyWithStatus(
+  nodeId: string,
+  property: string,
+  values: string[],
+): Promise<WriteFailure | null> {
   return writeProperty(nodeId, property, values);
+}
+
+/**
+ * Write a CONTENT property: the text itself is the request body, sent as
+ * `text/plain` rather than wrapped in JSON. A blank body removes the text.
+ * The repository accepts only the content property its model declares, and
+ * adds the aspect that carries it when the record lacks it.
+ */
+export async function setPropertyContent(
+  nodeId: string,
+  property: string,
+  text: string,
+): Promise<WriteFailure | null> {
+  const params = new URLSearchParams({ property });
+  const res = await repoFetch(`${nodePath(nodeId, 'property/content')}?${params}`, {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'text/plain; charset=UTF-8' },
+    body: text,
+  });
+  return res.ok ? null : await writeFailure(res);
 }
 
 /**
@@ -287,7 +341,7 @@ export async function setProperty(
  * make every caller think about deletion.
  */
 export async function deleteProperty(nodeId: string, property: string): Promise<string | null> {
-  return writeProperty(nodeId, property, null);
+  return (await writeProperty(nodeId, property, null))?.detail ?? null;
 }
 
 /**
@@ -308,9 +362,12 @@ export async function updateNodeMetadata(
 ): Promise<UpdateResult> {
   const mdsFields: Record<string, string[]> = {};
   const propertyFields: [string, string[]][] = [];
+  const contentFields: [string, string[]][] = [];
 
   for (const [property, values] of Object.entries(desired)) {
-    if (WRITABLE_FIELDS[property]?.route === 'property') propertyFields.push([property, values]);
+    const route = WRITABLE_FIELDS[property]?.route;
+    if (route === 'property') propertyFields.push([property, values]);
+    else if (route === 'content') contentFields.push([property, values]);
     else mdsFields[property] = values;
   }
 
@@ -323,10 +380,10 @@ export async function updateNodeMetadata(
       for (const property of mdsNames) statuses.push({ property, ok: true });
     } else if (mdsNames.length === 1) {
       // Nothing to isolate — the single field IS the failure.
-      statuses.push({ property: mdsNames[0]!, ok: false, detail: bulkFailure });
+      statuses.push({ property: mdsNames[0]!, ok: false, detail: bulkFailure.detail, httpStatus: bulkFailure.httpStatus });
     } else {
       log.warn('bulk metadata write rejected, retrying field by field', {
-        nodeId, properties: mdsNames, detail: bulkFailure,
+        nodeId, properties: mdsNames, detail: bulkFailure.detail,
       });
       // The retry always DRAFTS. With `commit: true` each surviving field would
       // POST its own version, so one bad value out of five would leave four
@@ -337,7 +394,7 @@ export async function updateNodeMetadata(
       for (const property of mdsNames) {
         const failure = await writeMetadata(nodeId, { [property]: mdsFields[property]! }, draft);
         if (failure) {
-          statuses.push({ property, ok: false, detail: failure });
+          statuses.push({ property, ok: false, detail: failure.detail, httpStatus: failure.httpStatus });
         } else {
           statuses.push({ property, ok: true });
           landed[property] = mdsFields[property]!;
@@ -350,7 +407,7 @@ export async function updateNodeMetadata(
         if (commitFailure) {
           // The values are stored; only the history entry is missing. Reporting
           // the fields as failed would be worse than saying nothing here.
-          log.warn('fields stored, but the version commit failed', { nodeId, detail: commitFailure });
+          log.warn('fields stored, but the version commit failed', { nodeId, detail: commitFailure.detail });
         }
       }
     }
@@ -358,7 +415,16 @@ export async function updateNodeMetadata(
 
   for (const [property, values] of propertyFields) {
     const failure = await writeProperty(nodeId, property, values);
-    statuses.push(failure ? { property, ok: false, detail: failure } : { property, ok: true });
+    statuses.push(failure
+      ? { property, ok: false, detail: failure.detail, httpStatus: failure.httpStatus }
+      : { property, ok: true });
+  }
+
+  for (const [property, values] of contentFields) {
+    const failure = await setPropertyContent(nodeId, property, values[0] ?? '');
+    statuses.push(failure
+      ? { property, ok: false, detail: failure.detail, httpStatus: failure.httpStatus }
+      : { property, ok: true });
   }
 
   return { statuses };

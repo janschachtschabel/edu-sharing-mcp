@@ -9,9 +9,9 @@ KI-Skills — und, nach Anmeldung, das Kuratieren von Datensätzen.
 | **Endpunkt** | `https://wlo-mcp.87.106.195.152.nip.io/mcp` |
 | **Quellcode** | <https://github.com/janschachtschabel/wlo-mcp-sc> |
 | **Transport** | Streamable HTTP (`POST /mcp`), SSE optional · stdio lokal |
-| **Werkzeuge** | 28 lesend · 14 kuratierend = **42** |
+| **Werkzeuge** | 33 lesend · 23 kuratierend = **56** (Standard-edu-sharing: 26 + 22 = 48) |
 | **Widgets** | 4 |
-| **Env-Schlüssel** | 34 vom Server gelesen, dazu 3 für den Container |
+| **Env-Schlüssel** | siehe §3 und §7 (Server) bzw. `docker-compose.yml` (Container) |
 
 Erhoben aus dem Quellcode, nicht aus dem Gedächtnis: Werkzeugliste und
 Parameter stammen aus `tools/list` des laufenden Servers, die Trefferzahlen aus
@@ -23,7 +23,7 @@ einem echten Aufruf gegen Staging (zuletzt 2026-08-20, nach dem Deploy mit
 ## 1. Anschluss
 
 Ein Client **ohne** `Authorization`-Header bekommt `200` und die **volle**
-Werkzeugliste — alle 42, die Kuratier-Werkzeuge eingeschlossen. Das ist Absicht:
+Werkzeugliste — alle 56, die Kuratier-Werkzeuge eingeschlossen. Das ist Absicht:
 ein Modell, das ein Schreibwerkzeug nie sieht, ruft es nie auf, und dann fordert
 nichts den Host je zur Anmeldung auf. Der *Aufruf* wird zur Laufzeit abgewiesen
 und trägt die `WWW-Authenticate`-Aufforderung, die den Login startet.
@@ -40,9 +40,9 @@ Session-Store.
 
 | Identität | Lesen | Schreiben | Wie |
 |---|---|---|---|
-| **anonym** | alle 28 | **nie** | kein Header. Die öffentliche Fläche bleibt lesend. |
-| **eigenes WLO-Konto** | alle 28 | alle 14 | OAuth 2.1, oder ein `wlo2.…`-Block als `Bearer`, oder `Basic`. Jede Änderung ist einer Person zurechenbar. |
-| **Dienstkonto** | alle 28 | nur mit `ALLOW_SERVICE_WRITES` | Sonst stünde in der Versionshistorie „wlo-mcp" für eine Änderung, die irgendwer wollte. |
+| **anonym** | alle 33 | **nie** | kein Header. Die öffentliche Fläche bleibt lesend. |
+| **eigenes WLO-Konto** | alle 33 | alle 23 | OAuth 2.1, oder ein `wlo2.…`-Block als `Bearer`, oder `Basic`. Jede Änderung ist einer Person zurechenbar. |
+| **Dienstkonto** | alle 33 | nur mit `ALLOW_SERVICE_WRITES` | Sonst stünde in der Versionshistorie „wlo-mcp" für eine Änderung, die irgendwer wollte. |
 
 Der Zugangsblock wird unter `/auth` geholt (das Passwort wird **im Browser**
 verschlüsselt) und unter `/auth/revoke` widerrufen. Eingebettete Widgets, die
@@ -73,14 +73,15 @@ anderen Schalter sind aus, solange sie nicht gesetzt werden.
 | Schalter | Standard | Wirkt auf | Effekt |
 |---|---|---|---|
 | `AUTH_PRIVATE_KEY` | **aus** | die gesamte Anmeldung | Ohne ihn gibt es keinen Zugangsblock, kein OAuth und keine `/auth`-Seiten. Der Server ist dann rein lesend — oder schreibt unter dem Dienstkonto, falls dessen Schalter gesetzt ist. |
-| `ALLOW_SERVICE_WRITES` | **aus** | die 14 Kuratier-Werkzeuge im Dienstkonto-Modus | An: das geteilte Konto darf ändern. Aus: Absage zur Laufzeit. Betrifft auch **stdio** — dort kommen die Zugangsdaten aus der Umgebung und gelten deshalb als Dienstkonto, selbst wenn es das eigene Login ist. |
+| `ALLOW_SERVICE_WRITES` | **aus** | die 23 Kuratier-Werkzeuge im Dienstkonto-Modus | An: das geteilte Konto darf ändern. Aus: Absage zur Laufzeit. Betrifft auch **stdio** — dort kommen die Zugangsdaten aus der Umgebung und gelten deshalb als Dienstkonto, selbst wenn es das eigene Login ist. |
 | `ALLOW_PREPARED_WRITES` | **aus** | die Antwortform der Kuratier-Werkzeuge | An: ein *angemeldeter* Aufrufer kann einen Schreibvorgang **vorbereiten** statt ausführen — die Antwort ist eine Beschreibung der Anfrage, die ein Widget mit der Sitzung der Nutzerin abschickt. Gibt keine Rechte, nur eine andere Antwortform. Anonyme bekommen auch damit nichts. |
 | `DISABLE_UNSAFE_TOOLS` | Code: **aus** (Werkzeug AN)<br>Container: **`all`** (Werkzeug AUS) | `get_url_text` | `all`, `1`, `true`, `yes` oder `on` schaltet **jedes** als unsicher erklärte Werkzeug ab; sonst eine komma- oder leerzeichengetrennte Namensliste. Ein „all" irgendwo in der Liste gewinnt. Das Werkzeug verschwindet aus `tools/list`.<br><br>**Achtung, die beiden Standards sind entgegengesetzt.** Im Code sind unsichere Werkzeuge an (deshalb warnt der Start beim Registrieren jedes einzelnen); `docker-compose.yml` dreht das auf `all`, weil eine Installation genau der Ort ist, an dem das nicht schließbare Risiko zählt. Zum Einschalten im Container die Variable **ausdrücklich leer** setzen — compose nutzt `${VAR-all}` ohne Doppelpunkt, greift also nur bei *ungesetzt*. |
 | `DISABLE_SKILL_SEARCH` | **aus** | `search_skill` | An: die repository-weite Skill-Suche entfällt — für eine Installation, die auf den Registry-Prozess umgestellt hat (ein Skill wird über die Sammlung erreicht, die ihn freigibt). `get_skill` und `get_skill_registry` bleiben unberührt: die Registry gibt nodeIds aus, und `get_skill` ist genau wofür sie da sind. Nur ein ausdrückliches Ja schaltet ab — die Zeichenkette `"false"` darf nicht als „ja" gelesen werden.<br><br>**Wirkt nur im `two-tool`-Modus.** Unter `SKILL_TOOL_MODE=one-tool` wird die Fahne **ignoriert**: dort *ist* `get_skill_for_task` die Suche, und sie abzuschalten ließe den Modus ohne jeden Weg, einen Skill zu finden. Gemessen 2026-08-19. |
 | `SKILL_TOOL_MODE` | `two-tool` | `search_skill` ↔ `get_skill_for_task` | `one-tool` tauscht **die Suche allein** gegen ein Werkzeug, das den passenden Skill sucht *und* lädt. Die Werkzeuganzahl ändert sich **nicht**, und `get_skill` ist in **jedem** Modus registriert — es ist das einzige Werkzeug, das eine nodeId nimmt, und die Freigabelisten geben nodeIds aus.<br><br>**Hebt `DISABLE_SKILL_SEARCH` auf**, siehe dort. |
 | `SEARCH_OUTPUT_MODE` | `lean` | `search` **und** `fetch` | `rich`: `search` liefert die vollen Töpfe von `search_all` samt Widget, `fetch` den vollen Datensatz samt Detailansicht. Der Schalter deckt beide, weil `search` → `fetch` ein Fluss ist — nur den ersten Schritt anzureichern ließe den zweiten nichts rendern. Die Konventionsform (ein einziger Parameter) bleibt in beiden Modi unangetastet. |
 | `SKILL_CACHE` | **AN** | den Freigabekatalog an Sammlungs-Antworten | Hält die Registry jeder Sammlung im Hintergrund warm, damit ein Sammlungstreffer seinen Katalog kostenlos tragen kann. Nur ein ausdrückliches `0`, `false`, `no` oder `off` schaltet ab. Der Schalter deckt **Zeitgeber und Anfragepfad**: ohne Tick darf auch der Live-Rückfall nicht laufen, sonst zahlt jede Anfrage die volle Kinderliste, während nichts sie je verfallen ließe. |
-| `TEXT_EXTRACTION_URL` | gesetzt | `get_url_text`, Volltext-Rückfall | Leer: der Extraktionsdienst ist aus, `get_url_text` antwortet mit nichts, und Volltext kommt nur noch aus `/textContent` des Repositoriums. Der Start warnt. |
+| `TEXT_EXTRACTION_URL` | leer (kein Standard) | `get_url_text`, Volltext-Rückfall | Leer: der Extraktionsdienst ist aus, `get_url_text` steht nicht in `tools/list`, und Volltext kommt nur noch aus `/textContent` des Repositoriums. Der Start warnt. |
+| `BAPI_FLOWS` | leer | `start_flow`, `list_flows`, `flow_status`, `cancel_flow` | Kommagetrennte Flow-Namen (`namespace/id`), die Personen über diesen Server starten dürfen. Leer: die Werkzeuge stehen nicht in der Liste. Immer mit der eigenen Anmeldung, nie mit dem Dienstkonto. |
 | `SKILLS_COLLECTION_ID` | leer | `search_skill` | Verengt die Suche auf eine Sammlung — schaltet nichts ab. |
 
 ### Rezept: nur der Registry-Weg
@@ -98,13 +99,13 @@ er ist an, solange man ihn nicht abschaltet. `SKILLS_COLLECTION_ID` wird
 gegenstandslos, weil es nur die Suche verengt.
 
 Gemessen 2026-08-19 über `tools/list`, nach dem Deploy am 2026-08-20 live
-bestätigt (41 Werkzeuge im Registry-Modus):
+bestätigt (55 Werkzeuge im Registry-Modus; Zahlen für das WLO-Profil mit gesetztem `TEXT_EXTRACTION_URL`):
 
 | Konfiguration | Skill-Werkzeuge | Gesamt |
 |---|---|---:|
-| nichts gesetzt | `get_skill` · `get_skill_registry` · `search_skill` | 42 |
-| **`DISABLE_SKILL_SEARCH=1`** | **`get_skill` · `get_skill_registry`** | **41** |
-| dasselbe **+ `SKILL_TOOL_MODE=one-tool`** | `get_skill` · `get_skill_for_task` · `get_skill_registry` | 42 |
+| nichts gesetzt | `get_skill` · `get_skill_registry` · `search_skill` | 56 |
+| **`DISABLE_SKILL_SEARCH=1`** | **`get_skill` · `get_skill_registry`** | **55** |
+| dasselbe **+ `SKILL_TOOL_MODE=one-tool`** | `get_skill` · `get_skill_for_task` · `get_skill_registry` | 56 |
 
 Den Cache füllen die Sammlungs-Antworten von `search_all`,
 `search_collections`, `get_collection_contents`,
@@ -126,6 +127,10 @@ Jedes Suchwerkzeug liefert drei Dinge nebeneinander:
    den Suchkriterien, einer `searchUrl` sowie — falls vorhanden —
    `unresolvedFilters` (mit bis zu drei Vorschlägen) und `facets`
 
+Ein Fehler kommt als `isError: true` mit `structuredContent.error {code, message}`
+(bei `upstream_busy` dazu `retryAfter`, bei Schreibwerkzeugen immer `outcomeOpen`);
+Teilantworten nennen Fehlendes in `missing`. Alle Codes: [ERROR-CODES.md](ERROR-CODES.md).
+
 ### Datensatz: 19 Felder
 
 ```
@@ -143,7 +148,11 @@ Zeichen in einem einzigen Optik-Treffer), `compendiumText` (nur nach
 `includeCompendium`), `textContent` (500 Z.), `skillRegistry` (der
 Freigabekatalog — an Sammlungs- **und** Themenseiten-Treffern; ob die Prüfung
 lief, sagen `collections.registryChecked` bzw. `topicPages.registryChecked`),
-`originalId` (nur wenn der Datensatz eine Verknüpfung ist).
+`compendiumPossible` (nur wenn der Treffer den Aspekt `ccm:ai_data` trägt und
+keinen Text im alten Feld: ein Sammlungstext liegt dann möglicherweise im
+Inhaltsspeicher des Repositorys, den weder Suche noch Metadaten zeigen —
+Markdown: „Sammlungstext: möglicherweise vorhanden“; „möglicherweise“, weil der
+Aspekt nach einem Entfernen bleibt), `originalId` (nur wenn der Datensatz eine Verknüpfung ist).
 
 ### Wie viele Treffer, und welche Zahl dazu
 
@@ -178,6 +187,7 @@ lief, sagen `collections.registryChecked` bzw. `topicPages.registryChecked`),
 |---|---|---|
 | `search_all` | **Der Standard-Einstieg** für den Überblick: ein Aufruf liefert Materialien, Sammlungen und Themenseiten. Steht fest, dass NUR Einzelmaterialien eines Typs gewünscht sind, ist `search_content` die Verengung. | `query*` · discipline · educationalContext · userRole · learningResourceType · publisher · license · maxContent`=8` · maxCollections`=5` · include · excludeNodeIds · skipCount · includeFacets · includeCompendium · includeTextContent · includeSkillRegistry · includeWikipedia · includeTopicPageContent · maxPerSwimlane`=3` · outputFormat |
 | `search_content` | Nur Einzelmaterialien, ohne Sammlungen und Themenseiten — die bewusste Verengung für „ausschließlich Videos zu …". | `query*` · dieselben Filter · maxResults`=8` · skipCount · excludeNodeIds · includeTextContent · includeFacets · outputFormat |
+| `search_content_many` | Bis zu 8 Inhaltssuchen in einem Aufruf, je bis zu 5 Treffer in Kurzform; `distinct` zeigt jedes Material nur bei der am besten passenden Anfrage. Was nicht antwortete oder einen nicht auflösbaren Filter trägt, steht in `missing`. | `queries*` (id, query, filters) · dieselben Filter wie `search_content` (EINE Lizenz) · maxResults`=3` · distinct · outputFormat |
 | `count_content_matches` | Wie viele Inhalte zu jeder von bis zu 30 Anfragen passen, mit bis zu 3 Treffern — eine Suche je Anfrage, ohne Varianten. Nicht auflösbare Filter landen in `missing`, statt weggelassen zu werden. | `queries*` (id, query, filters) · top`=2` |
 | `find_content_by_url` | Gibt es zu bis zu 20 Web-Adressen schon einen Datensatz? `exact` oder `normalized` je Treffer, Fehler je Eintrag. Nur wo das Profil `search.sourceUrl` erklärt. | `urls*` · includeCollections |
 
@@ -223,13 +233,13 @@ NC- oder ND-Material.
 | Werkzeug | Funktion | Parameter |
 |---|---|---|
 | `search_collections` | Kuratierte Bündel zu einem Thema finden. Fragt **beide** Repository-Indizes, weil keiner eine Obermenge des anderen ist. | query · parentNodeId · educationalContext · discipline · maxResults`=5` · excludeNodeIds · includeSkillRegistry · outputFormat |
-| `get_collection_contents` | Was in dieser Sammlung liegt — Materialien und Unter-Sammlungen. | `nodeId*` · query · contentFilter (files\|folders\|both) · includeSubcollections · maxResults`=20` · skipCount · excludeNodeIds · skillContext · outputFormat |
-| `search_within_collection` | Innerhalb einer Sammlung suchen und filtern. | `nodeId*` · query · alle Filter · maxResults`=10` · skipCount · skillContext · outputFormat |
+| `get_collection_contents` | Was in dieser Sammlung liegt — Materialien und Unter-Sammlungen. | nodeId oder collection · discipline · query · contentFilter (files\|folders\|both) · includeSubcollections · maxResults`=20` · skipCount · excludeNodeIds · skillContext · outputFormat |
+| `search_within_collection` | Innerhalb einer Sammlung suchen und filtern. | nodeId oder collection · collectionDiscipline · query · alle Filter · maxResults`=10` · skipCount · skillContext · outputFormat |
 | `list_top_collections` | Welche Fächer/Themen es überhaupt gibt — die obersten Fach-Hubs. | educationalContext · includeContentCounts · outputFormat |
-| `browse_collection_tree` | Geführtes Stöbern durch die Unterthemen eines Fachportals. | nodeId · subject · depth`=1` · includeContentCounts · includeContentPreview · maxResults`=50` · outputFormat |
+| `browse_collection_tree` | Geführtes Stöbern durch die Unterthemen eines Fachportals. | nodeId · collection · discipline · subject · depth`=1` · includeContentCounts · includeContentPreview · maxResults`=50` · outputFormat |
 | `get_collection_stats` | Woraus eine Sammlung besteht: Anzahl Dateien und Unter-Sammlungen plus Aufschlüsselung. | `nodeId*` · outputFormat |
-| `get_collection_overview` | Eine Sammlung auf einen Blick; die Teile laufen parallel, ein fehlender steht in `missing`. Textgliederung und Skills nur, wo das Profil sie kennt. | `collectionId*` · include · maxContents`=10` · maxSubcollections`=30` · order`=title` |
-| `list_collection_tree` | Teilbaum als flache Liste mit Pfad, Tiefe und parentId, bis 4 Ebenen, in Seiten. | `nodeId*` · depth`=4` · maxItems`=250` · skipCount`=0` · includeContentCounts · order`=stored` · outputFormat |
+| `get_collection_overview` | Eine Sammlung auf einen Blick; die Teile laufen parallel, ein fehlender steht in `missing`. Textgliederung und Skills nur, wo das Profil sie kennt. | collectionId oder collection · discipline · include · maxContents`=10` · maxSubcollections`=30` · order`=title` |
+| `list_collection_tree` | Teilbaum als flache Liste mit Pfad, Tiefe und parentId, bis 4 Ebenen, in Seiten. | nodeId oder collection · discipline · depth`=4` · maxItems`=250` · skipCount`=0` · includeContentCounts · order`=stored` · outputFormat |
 
 ### 5.3 Detail & Kontext — ohne Anmeldung
 
@@ -246,7 +256,7 @@ NC- oder ND-Material.
 | Werkzeug | Funktion | Parameter |
 |---|---|---|
 | `get_content_text` | Der eigentliche Text eines Materials. Notfalls von der verlinkten Seite — und wenn keiner da ist, wird gesagt warum. | `nodeId*` · maxChars`=200000` · outputFormat |
-| `get_collection_text` | Redaktionelle Prosa einer Sammlung, typischerweise dreiteilig: Weltwissen · Lehrplan-Kompetenzen je Stufe/Bundesland · Vorstellung der Inhalte — der Maßstab für Lückenanalyse, Sachrichtigkeit und Lernpfade. **Mit** `query` kommen per BM25 nur die passenden Absätze, **ohne** der ganze Text mit je Hauptabschnitt gekapptem Umfang. Das Inhaltsverzeichnis geht in beiden Fällen mit (gerendert als `## Inhalt`) — sonst weiß ein Modell nicht, was es *nicht* gesehen hat. Nicht getroffene Suchwörter werden benannt. **Die Antwort wird im Chat nicht angezeigt:** die Absätze sind Arbeitsmaterial für das Modell, das Lese-Widget zeigt nur eine Übergabe-Zeile (`forModel`/`passageCount` in `structuredContent`). Das Modell erhält unverändert alles. | nodeId · nodeIds · query · outputFormat |
+| `get_collection_text` | Redaktionelle Prosa einer Sammlung, typischerweise dreiteilig: Weltwissen · Lehrplan-Kompetenzen je Stufe/Bundesland · Vorstellung der Inhalte — der Maßstab für Lückenanalyse, Sachrichtigkeit und Lernpfade. **Mit** `query` kommen per BM25 nur die passenden Absätze, **ohne** der ganze Text mit je Hauptabschnitt gekapptem Umfang. Das Inhaltsverzeichnis geht in beiden Fällen mit (gerendert als `## Inhalt`) — sonst weiß ein Modell nicht, was es *nicht* gesehen hat. Nicht getroffene Suchwörter werden benannt. **Die Antwort wird im Chat nicht angezeigt:** die Absätze sind Arbeitsmaterial für das Modell, das Lese-Widget zeigt nur eine Übergabe-Zeile (`forModel`/`passageCount` in `structuredContent`). Das Modell erhält unverändert alles. Gelesen wird zuerst der Inhaltsspeicher des Repositorys (`ccm:ai_compendium`, ab edu-sharing 12.0), dann das alte Feld. **Die Sammlungssuche findet eine Sammlung nicht mehr über einen Text im Inhaltsspeicher:** er steht weder in den Metadaten noch im Suchindex, die mds-Abfrage `collections` sieht nur noch Texte im alten Feld. | nodeId · nodeIds · collection · discipline · query · outputFormat |
 | `get_wikipedia_summary` | Anriss oder ganzer Artikeltext. Ein danebenliegender Treffer liefert lieber gar keinen Artikel als den nächstähnlichen String. | `query*` · language`=de` · sections`=1` · fullText · maxChars`=200000` · outputFormat |
 | `get_url_text` ⚠️ **unsafe** | Text einer beliebigen Webseite über den Extraktionsdienst. **Nicht für den Produktivbetrieb:** die Seite wird nicht von uns geholt, sondern im Dienst — eine Umleitung ins private Netz ist auf dieser Ebene nicht sichtbar. Abschaltbar über `DISABLE_UNSAFE_TOOLS`. | `url*` · method (browser\|simple) · maxChars`=200000` · outputFormat |
 
@@ -310,25 +320,67 @@ Fehler.
 
 ### 5.8 Kuratierung — Anmeldung erforderlich
 
-Alle 14 sind für jeden Aufrufer **sichtbar** und werden zur Laufzeit abgewiesen.
+Alle 23 sind für jeden Aufrufer **sichtbar** und werden zur Laufzeit abgewiesen.
 Jeder Aufruf ohne `confirmToken` erzeugt nur die Vorschau.
 
 | Werkzeug | Funktion | Parameter |
 |---|---|---|
 | `create_content` | Neuen Datensatz anlegen — mit Metadaten, optional Text oder Datei. | `title*` · description · keywords · url · language · author · publisher · licenseKey · licenseVersion · contentType · educationalContext · discipline · userRole · *14 Qualitätsfelder* · content · contentFormat · fileBase64 · confirmToken |
 | `update_content` | Metadaten oder Inhalt ändern. Zeigt die Änderung auf eine Verknüpfung automatisch auf das **Original** um und sagt das in der Vorschau. | `nodeId*` · dieselbe Feldfläche · commit · versionComment · confirmToken |
+| `update_contents` | Metadaten vieler Datensätze (bis 200) mit **einer** Bestätigung ändern. Direkt schreibbare Felder werden geschrieben und zurückgelesen, Redaktionsfelder als Vorschlag hinterlegt. Über eine Verknüpfung wird das Original geändert. Plan, siehe unten. | `items*` · confirmToken · continuationToken |
 | `submit_content` | Einen Datensatz zur redaktionellen Prüfung einreichen. | `nodeId*` · comment · confirmToken |
+| `submit_contents` | Viele Datensätze (bis 200) mit **einer** Bestätigung zur redaktionellen Prüfung einreichen. Plan. | `items*` · comment · confirmToken · continuationToken |
+| `attach_fulltext` | Einen Volltext im `textContent` eines Datensatzes ohne Datei ablegen. | `nodeId*` · `markdown*` · `source*` · sourceUrl · language · replace · confirmToken |
+| `attach_fulltexts` | Volltexte für viele Datensätze mit **einer** Bestätigung ablegen (bis 200 Einträge, zusammen 3 000 000 Bytes). Je Datensatz die Regeln von `attach_fulltext`. Plan. | `items*` · replace · confirmToken · continuationToken |
 | `create_collection` | Sammlung anlegen. | `title*` · description · parentId · confirmToken |
 | `rename_collection` | Sammlung umbenennen. | `nodeId*` · `title*` · description · confirmToken |
+| `create_collection_tree` | Einen ganzen Baum von Untersammlungen unter einer bestehenden Sammlung anlegen; Wo das Repository den Baum-Endpunkt hat (edu-sharing 12.0), entsteht jeder neue Teilbaum in einer Anfrage und atomar, davor Sammlung für Sammlung; die Eingabereihenfolge bleibt erhalten. Plan. | `parentCollectionId*` · `tree*` · shared · onExisting · confirmToken · continuationToken |
 | `add_to_collection` | Material einer Sammlung zuordnen. | `collectionId*` · `nodeId*` · confirmToken |
+| `add_to_collections` | Viele Materialien (bis 200 Paare) mit **einer** Bestätigung in Sammlungen aufnehmen; an einer nur lesbaren Sammlung wird stattdessen vorgeschlagen, `removeFrom` sortiert um. Plan. | `pairs*` · confirmToken · continuationToken |
 | `remove_from_collection` | Zuordnung lösen. | `collectionId*` · `nodeId*` · confirmToken |
-| `update_collection_text` | Kompendiumstext einer Sammlung setzen oder entfernen. | `nodeId*` · text · remove · confirmToken |
+| `remove_from_collections` | Viele Zuordnungen (bis 200 Paare) mit **einer** Bestätigung lösen; entfernt wird nur der Verweis. Plan. | `pairs*` · confirmToken · continuationToken |
+| `update_collection_text` | Kompendiumstext einer Sammlung setzen oder entfernen. Geschrieben wird dort, wo das Repository den Text führt (Inhaltsspeicher `ccm:ai_compendium` ab edu-sharing 12.0, sonst die gewöhnliche Eigenschaft); **Entfernen leert beide Speicher**, und die Vorschau nennt, welche. Ein teilweises Entfernen kommt als `write_unverified` zurück und nennt, was noch steht. | `nodeId*` · text · remove · confirmToken |
 | `set_topic_page` | Welche Variante eine Themenseite rendert. Das einzige Werkzeug, dessen Ergebnis **sofort öffentlich** ist. | `collectionId*` · `variantId*` · confirmToken |
 | `suggest_metadata` | Metadaten *vorschlagen* statt schreiben — mit Begründung, zur Entscheidung durch die Redaktion. | `nodeId*` · `suggestions*` · confirmToken |
 | `list_suggestions` | Offene, angenommene oder abgelehnte Vorschläge auflisten. | `nodeId*` · status (PENDING\|ACCEPTED\|DECLINED) |
 | `decide_suggestion` | Vorschlag annehmen oder ablehnen. Annehmen schreibt und liest zurück, **bevor** der Vorschlag als angenommen markiert wird. | `nodeId*` · `suggestionId*` · `decision*` · confirmToken |
 | `delete_content` | Material löschen. Über eine Verknüpfungs-id trifft es **nur die Verknüpfung** — die Vorschau sagt, welcher der beiden Fälle vorliegt. | `nodeId*` · confirmToken |
 | `delete_collection` | Sammlung löschen. | `nodeId*` · confirmToken |
+| `delete_collections` | Viele Sammlungen mit **einer** Bestätigung löschen — nur **leere** (kein Verweis, kein Material, keine nicht mitgenannte Untersammlung). Plan. | `nodeIds*` · confirmToken · continuationToken |
+| `delete_own_content` | Bis zu 10 eigene, unbenutzte, nicht öffentliche Datensätze aus dem persönlichen Bereich löschen. | `nodeIds*` · confirmToken |
+
+#### Pläne: viele Schreibvorgänge, eine Bestätigung
+
+Die sieben Werkzeuge mit Mehrzahl im Namen (`update_contents`,
+`submit_contents`, `attach_fulltexts`, `create_collection_tree`,
+`add_to_collections`, `remove_from_collections`, `delete_collections`) laufen als
+**Plan**:
+
+1. Aufruf ohne `confirmToken`: die Vorschau nennt jeden Eintrag; der Server hält
+   noch nichts.
+2. Aufruf mit dem `confirmToken`: der Plan beginnt und läuft bis zu ca. 40 s.
+   Ist er nicht fertig, antwortet er mit `complete: false`, dem Stand je
+   Eintrag und einem `continuationToken`.
+3. Jeder weitere Aufruf mit **demselben** Schlüssel (`confirmToken` oder
+   `continuationToken`) setzt den Plan fort. Er kann nichts tun, was die
+   bestätigte Vorschau nicht nannte, und jeder Eintrag trägt seinen eigenen
+   Zustand — nichts wird doppelt angelegt.
+
+Ein Schlüssel ist an die Identität gebunden, die die Vorschau erzeugt hat. Eine
+andere Anmeldung mit derselben Änderungsmenge erhält `confirm_invalid` mit
+`reason: "mismatch"`; der Schlüssel bleibt für die Besitzerin unverbraucht.
+
+**Ausnahme vom Einmal-Token (bewusst):** die *gleiche* Identität darf einen
+Plan-Schlüssel innerhalb von **30 Minuten** nach der Bestätigung erneut
+vorlegen, um den Plan fortzusetzen oder sein Ergebnis noch einmal zu erhalten.
+Ohne das kostet eine verlorene Antwort (Client-Timeout) den ganzen Plan.
+
+Pläne liegen **im Arbeitsspeicher einer Instanz**; nach einem Neustart oder nach
+30 Minuten antwortet ein Schlüssel mit `plan_expired` — der Weg zurück ist eine
+neue Vorschau, die die Person erneut bestätigt. Eine fremde oder abweichende
+Anfrage zu einem laufenden Plan: `plan_mismatch`. Fünf unfertige Pläne je
+Anmeldung sind das Maximum (`too_many_plans`; der Schlüssel bleibt gültig). Alle
+Codes: [ERROR-CODES.md](ERROR-CODES.md).
 
 #### Die Qualitätsfläche: 14 Felder
 
@@ -388,6 +440,9 @@ Die An/Aus-Schalter stehen in **Abschnitt 3**.
 | `ROOT_COLLECTION_ID` | — | Sammlung, deren Kinder die oberste Ebene bilden. Ohne Wert: die öffentlichen Level-0-Sammlungen des Repositorys. WLO muss `5e40e372-735c-4b17-bbf7-e827a5702b57` setzen. |
 | `SERVICE_USER` / `SERVICE_PASSWORD` | — | Dienstkonto für das Lesen nicht-öffentlicher Inhalte. |
 | `INBOX_ID` | `-inbox-` | Ablageort für neu angelegte Inhalte im Dienstkonto-Modus. Ohne Angabe gilt der Repository-Alias `-inbox-`. |
+| `REPOSITORY_NAME` | `edu-sharing` | Name des Repositorys in Instruktionen, Texten und Seiten (Buchstaben, Ziffern, Leerzeichen und `. , ' & ( ) _ -`, höchstens 60 Zeichen; sonst gilt der Standard). WLO setzt `WirLernenOnline`. |
+| `REPOSITORY_ALIASES` | — | Weitere Namen, unter denen Nutzer dasselbe Repository kennen (kommagetrennt, höchstens 5). Die Instruktionen sagen dem Modell, dass alle diesen Server meinen. WLO setzt `WLO,openeduhub`. |
+| `REVIEW_RECEIVER` | — | Empfänger (Benutzername oder `GROUP_…`), an den `submit_content` einreicht. Wird vor jeder Einreichung nachgeschlagen; bei 404 wird nichts eingereicht. WLO setzt `GROUP_ORG_WLO-Uploadmanager`. Ein ungültiger Wert zählt als nicht gesetzt. |
 
 ### Anmeldung
 
@@ -404,11 +459,17 @@ Die An/Aus-Schalter stehen in **Abschnitt 3**.
 |---|---|---|
 | `PORT` · `BIND_ADDR` · `HOST_PORT` | 3000 · 127.0.0.1 · 3000 | Wo der Server lauscht. Die letzten beiden wertet **docker-compose** aus, nicht der Server. |
 | `TRUST_PROXY` | Code: **0**<br>Container: **1** | Nur hinter einem eigenen Proxy einschalten — sonst fälscht jeder Client `X-Forwarded-For` und damit seine Rate-Limit-Identität. Der Container steht per Annahme hinter einem TLS-terminierenden Proxy und setzt deshalb 1. Bei direkter Freigabe (`BIND_ADDR=0.0.0.0`) **muss** wieder 0 gesetzt werden. |
-| `MCP_SSE` | 1 | Server-Sent Events für den Transport (docker-compose). |
+| `MCP_SSE` | Code: **aus** (einzelner JSON-Körper)<br>Container: **1** | Server-Sent Events für den Transport. `docker-compose.yml` setzt 1 (`${MCP_SSE:-1}`), der Code ohne die Variable nicht. |
+| `TRUSTED_PROXY_CIDRS` | — | Nur hinter der b-api: die Netze ihres Proxys (kommagetrennte CIDRs). Deren `X-Forwarded-For`-Stationen gelten bis zur ersten Adresse außerhalb, damit jeder Aufrufer sein eigenes Budget bekommt. Siehe `docs/AUTH.md` §2. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` oder `error`. Ein unbekannter Name behält `info` und wird beim Start gemeldet (HTTP-Modus). |
+| `LOG_PERSONAL_DATA` | — | Standardmäßig erscheinen Client-Adressen, Kontonamen und Suchbegriffe im Log nur als kurze Pseudonyme je Prozess (`~3f9a…`). `plain` schreibt die Werte im Klartext — nur mit Rechtsgrundlage zur Speicherung. |
 | `RATE_LIMIT_RPM` | 120 | Anfragen je Minute auf `/mcp`. |
 | `API_RATE_LIMIT_RPM` | 30 | dito für `/api/*`. |
 | `AUTH_CREDENTIAL_LIMIT` | 10 | Verschiedene Geheimnisse je Identität — der Rateversuchs-Deckel. Zählt bei `Basic` je Adresse, bei einem Zugangsblock je `jti`. |
 | `TICKET_CREDENTIAL_LIMIT` | 200 | Eigenes Budget für den Ticket-Tausch eingebetteter Widgets. |
+| `READY_PROBE_MS` | 30000 | Abstand der Repository-Probe hinter `/ready`; `0` = nur bei Bedarf. |
+| `METRICS_TOKEN` | – | Schaltet `/metrics` auf dem öffentlichen Port ein (Bearer, ≥ 16 Zeichen). |
+| `INTERNAL_PORT` · `INTERNAL_BIND_ADDR` · `INTERNAL_PATHS_PUBLIC` | 0 · alle · 1 | Zweiter Port nur für `/health`, `/ready`, `/metrics`; `INTERNAL_PATHS_PUBLIC=0` nimmt `/ready` und `/metrics` vom öffentlichen Port. |
 | `MAX_BODY_BYTES` | 4 194 304 | Obergrenze des Anfragekörpers. |
 | `FETCH_TIMEOUT_MS` | 20 000 | Zeitbudget je Repository-Abruf. Ein Schreibvorgang mit `ccm:wwwurl` bekommt intern 60 s, weil das Repository die Seite rendert. |
 | `TEXT_TIMEOUT_MS` | 25 000 | dito für den Extraktionsdienst. |
@@ -427,7 +488,10 @@ Die An/Aus-Schalter stehen in **Abschnitt 3**.
 |---|---|---|
 | `POST /mcp` | Der MCP-Transport. Auch unter `/`. | ja |
 | `GET /health` | Lebenszeichen. | ja |
-| `/api/search` · `/api/collection` · `/api/compendium` · `/api/topic-page` · `/api/wikipedia` · `/api/skills` | REST-Fläche über denselben Diensten — für Widgets und Einbettungen. | ja |
+| `GET /ready` | Antwortet das Repository? `200` oder `503` mit `Retry-After`; höchstens eine Probe je 30 s. | ja |
+| `GET /openapi.yaml` | Die OpenAPI-Beschreibung der HTTP-Fläche genau dieser Instanz. | ja |
+| `GET /metrics` | Prometheus-Metriken; nur mit `METRICS_TOKEN` (Bearer), auf `INTERNAL_PORT` immer. | ja |
+| `/api/search` · `/api/collection` · `/api/compendium` · `/api/topic-page` · `/api/wikipedia` · `/api/skills` | REST-Fläche über denselben Diensten — für Widgets und Einbettungen. `/api/skills*` liefert die statischen REST-Anleitungsseiten des Profils (`profiles/pages/…/skills/`), keine Repository-Skills; ohne Seitenkatalog 404. | ja |
 | `/auth` · `/auth/issue` · `/auth/revoke` | Zugangsblock holen und widerrufen. Das Passwort wird im Browser verschlüsselt. | **nein** |
 | `POST /auth/ticket` | edu-sharing-Ticket gegen einen Zugangsblock tauschen — für eingebettete Widgets. | ja *(exakte Ausnahme)* |
 | `/oauth/authorize` · `/oauth/register` · `/oauth/token` | OAuth 2.1 mit offener Registrierung und PKCE-Pflicht. | gemischt |

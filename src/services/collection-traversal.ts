@@ -14,6 +14,7 @@
  * upstream calls.
  */
 
+import { logTerm } from '../server/log-privacy.js';
 import type { EduNode } from '../repo/repo-api.js';
 import { getChildCollections, getChildCollectionsResult, getCollectionContents, getTopLevelCollections, isRefusalStatus, listingFailureStatus } from '../repo/repo-api.js';
 import { rerankNodes, sortByTitle } from '../ranking/reranker.js';
@@ -52,7 +53,7 @@ export async function findCollectionsByTreeTraversal(level1: EduNode[], query: s
   const LEVEL2_PARENT_CAP = 25;
   const level2Parents = level1.slice(0, LEVEL2_PARENT_CAP);
   if (level1.length > LEVEL2_PARENT_CAP) {
-    log.warn('collection search: level2 expansion capped', { from: level1.length, to: LEVEL2_PARENT_CAP, query });
+    log.warn('collection search: level2 expansion capped', { from: level1.length, to: LEVEL2_PARENT_CAP, query: logTerm(query) });
   }
   const level2Results = await Promise.allSettled(
     level2Parents.map(parent => getChildCollections(parent.ref?.id ?? '', 50))

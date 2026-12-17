@@ -825,3 +825,74 @@ test('a reference listing that cannot be read yields no request at all', async (
     mock.restore();
   }
 });
+
+// ── extra fields, the create guard, the status of a refusal ─────────────────
+
+test('extra fields travel through the node route with the description, and are read back', async () => {
+  const written: Record<string, string[]> = {};
+  const mock = installFetchMock((url, init) => {
+    if ((init?.method ?? 'GET') === 'GET') {
+      if (/\/collection\/v1\/collections\/-home-\/[^/?]+$/.test(url)) {
+        return { json: { collection: { ref: { id: 'neu-1', repo: '-home-' }, collection: { type: 'default', scope: 'MY' } } } };
+      }
+      return { json: { node: { ref: { id: 'neu-1', repo: '-home-' }, properties: { 'cm:title': ['Optik'], ...written } } } };
+    }
+    if (url.includes('/node/v1/nodes/')) {
+      Object.assign(written, JSON.parse(String(init?.body ?? '{}')));
+      return { json: {} };
+    }
+    return { json: { collection: { ref: { id: 'neu-1' } } } };
+  });
+  try {
+    const r = await createCollection(null, { title: 'Optik', extra: { 'cclom:general_keyword': ['Licht'] } });
+    assert.equal(r.status === 'created' && r.check.status, 'ok');
+    assert.deepEqual(written['cclom:general_keyword'], ['Licht']);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('an extra field the record does not show is reported as missing by its label', async () => {
+  const mock = repo({ title: 'Optik' });
+  try {
+    const r = await createCollection(null, { title: 'Optik', extra: { 'cclom:general_keyword': ['Licht'] } });
+    assert.equal(r.status === 'created' && r.check.status, 'not_visible');
+    assert.match(r.status === 'created' && r.check.status === 'not_visible' ? r.check.detail : '', /Schlagwörter/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('a create whose read-back throws still reports the collection that exists', async () => {
+  const mock = installFetchMock((url, init) => {
+    if ((init?.method ?? 'GET') === 'GET') {
+      if (/\/collection\/v1\/collections\/-home-\/[^/?]+$/.test(url)) {
+        return { json: { collection: { ref: { id: 'x', repo: '-home-' }, collection: { type: 'default', scope: 'MY' } } } };
+      }
+      throw new Error('connection reset');
+    }
+    return { json: { collection: { ref: { id: 'neu-1' } } } };
+  });
+  try {
+    const r = await createCollection(null, { title: 'Optik' });
+    assert.equal(r.status, 'created', 'the collection exists — a throw here would invite a second one');
+    assert.equal(r.status === 'created' && r.check.status, 'unverified');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('a refused create and a refused rename carry the repository status', async () => {
+  const mock = installFetchMock((_url, init) =>
+    (init?.method ?? 'GET') === 'GET'
+      ? { json: { collection: { ref: { id: 'c', repo: '-home-' }, collection: { type: 'default', scope: 'MY' } } } }
+      : { status: 403, json: {} });
+  try {
+    const created = await createCollection(null, { title: 'Optik' });
+    assert.ok(created.status === 'failed' && created.httpStatus === 403);
+    const renamed = await renameCollection('c', { title: 'Neu' });
+    assert.ok(renamed.status === 'failed' && renamed.httpStatus === 403);
+  } finally {
+    mock.restore();
+  }
+});

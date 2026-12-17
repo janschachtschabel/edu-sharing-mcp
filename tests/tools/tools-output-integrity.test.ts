@@ -279,9 +279,9 @@ test('get_node_details: a newline in a parent title cannot forge a parent entry'
 wloTest('get_node_details: an oversized compendium text is capped like renderToText caps it', async () => {
   const mock = installFetchMock((url) => {
     if (url.includes('/metadata')) {
-      return { json: { node: makeNode('coll-1', 'Sammlung Optik', {
+      return { json: { node: { ...makeNode('coll-1', 'Sammlung Optik', {
         'ccm:oeh_collection_compendium_text': ['Licht. '.repeat(2000)],
-      }) } };
+      }), type: 'ccm:map', isDirectory: true } } };
     }
     return { json: {} };
   });

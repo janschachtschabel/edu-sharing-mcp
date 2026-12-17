@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "edusharing_common_lib.names.name" . }}
+  labels: {{ include "edusharing_common_lib.labels" . | nindent 4 }}
+spec:
+  # ONE instance, not a default: confirmation keys, b-api job owners, OAuth
+  # codes, the skill-registry cache and the rate limiters live in process
+  # memory, the access registry is one file. Not templated on purpose.
+  replicas: 1
+  # Never two pods alive at once: the old one ends before the new one starts.
+  # The price is a gap of "longest running call + start" on every rollout.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{ include "edusharing_common_lib.labels.app" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "edusharing_common_lib.labels.instance" . | nindent 8 }}
+      annotations:
+        # A changed ConfigMap restarts the pod; a changed Secret does NOT (the
+        # chart does not own it) — restart by hand after rotating a key.
+        checksum/configmap-env: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | trunc 63 }}
+        sidecar.istio.io/inject: {{ .Values.global.cluster.istio.enabled | quote }}
+        {{- /* The two keys above are the chart's own; a duplicate would be invalid YAML. */}}
+        {{- with omit (merge (deepCopy (.Values.podAnnotations | default dict)) (.Values.global.annotations | default dict)) "checksum/configmap-env" "sidecar.istio.io/inject" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # The server never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriod }}
+      {{- with .Values.global.image.pullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with merge (deepCopy (.Values.podSecurityContext | default dict)) (.Values.global.security | default dict) }}
+      securityContext: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ include "edusharing_common_lib.names.name" . }}
+          image: {{ include "edusharing_common_lib.images.image" . }}{{ .Values.image.name }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.global.image.pullPolicy }}
+          securityContext: {{ toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.service.port.api.internal }}
+              protocol: TCP
+            - name: management
+              containerPort: {{ .Values.service.port.management }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "edusharing_common_lib.names.name" . }}-env
+          {{- if .Values.config.existingSecret }}
+          env:
+            {{- range splitList " " (include "edusharing-mcp.secretKeys" .) }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.config.existingSecret | quote }}
+                  key: {{ . }}
+                  optional: true
+            {{- end }}
+          {{- end }}
+          # Both probes ask the process itself, never the repository: the
+          # repository being down is not this pod's fault, and taking the only
+          # pod out of service for it helps nobody. That state is an alert.
+          #
+          # Liveness on the MANAGEMENT port: it keeps answering while the public
+          # listener drains after SIGTERM, so a draining pod is not killed early.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: management
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          # Readiness on the API port: once it stops accepting, traffic stops.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: api
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "edusharing-mcp.claimName" . }}
+          {{- else }}
+          # Without a claim the registry dies with the pod: every access block is
+          # invalid after each restart. Only for anonymous-only deployments.
+          emptyDir: {}
+          {{- end }}
+        # The compose file's tmpfs; the server itself writes nothing there.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+      {{- with .Values.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeAffinity }}
+      affinity:
+        nodeAffinity: {{ toYaml . | nindent 10 }}
+      {{- end }}

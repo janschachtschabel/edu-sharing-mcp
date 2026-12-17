@@ -19,8 +19,9 @@
  * A tool not named in the table needs nothing beyond the repository itself.
  */
 
-import { PROFILE, collectionTextProperty, collectionTextWriteProperty, dimension, skillMarker, sourceUrlSearchable, type Profile } from '../profile/profile.js';
+import { PROFILE, collectionTextConfigured, collectionTextWritable, dimension, skillMarker, sourceUrlSearchable, type Profile } from '../profile/profile.js';
 import { TEXT_EXTRACTION_URL } from '../repo/repo-config.js';
+import { allowedFlows } from '../services/bapi/jobs.js';
 import { isToolDisabled } from './disabled-tools.js';
 
 /** What an instance has, as far as the tool surface depends on it. */
@@ -39,22 +40,27 @@ export interface Capabilities {
   wikipedia: boolean;
   /** The metadata set accepts a source address as a search criterion (`search.sourceUrl`). */
   sourceUrlSearch: boolean;
+  /** The operator released at least one b-api flow (`BAPI_FLOWS`). */
+  bapiFlows: boolean;
 }
 
 /** The capabilities of a profile together with this process's configuration. */
 export function capabilitiesOf(
   profile: Profile = PROFILE,
-  config: { textExtractionUrl?: string; isDisabled?: (name: string) => boolean } = {},
+  config: { textExtractionUrl?: string; isDisabled?: (name: string) => boolean; bapiFlows?: string } = {},
 ): Capabilities {
   const isDisabled = config.isDisabled ?? isToolDisabled;
   return {
     skills: !!skillMarker(profile),
-    collectionText: !!collectionTextProperty(profile),
-    collectionTextWrite: !!collectionTextWriteProperty(profile),
+    collectionText: collectionTextConfigured(profile),
+    collectionTextWrite: collectionTextWritable(profile),
     publisher: !!dimension('publisher', profile),
     textExtraction: !!(config.textExtractionUrl ?? TEXT_EXTRACTION_URL),
     wikipedia: !isDisabled('get_wikipedia_summary'),
     sourceUrlSearch: sourceUrlSearchable(profile),
+    // The b-api is no part of the profile: a repository either runs its proxy
+    // or not, and only the operator knows which flows a person may start here.
+    bapiFlows: allowedFlows(config.bapiFlows ?? process.env['BAPI_FLOWS']).size > 0,
   };
 }
 
@@ -71,6 +77,10 @@ const TOOL_NEEDS: Readonly<Record<string, Capability>> = {
   lookup_publishers: 'publisher',
   get_url_text: 'textExtraction',
   find_content_by_url: 'sourceUrlSearch',
+  list_flows: 'bapiFlows',
+  flow_status: 'bapiFlows',
+  cancel_flow: 'bapiFlows',
+  start_flow: 'bapiFlows',
 };
 
 /**

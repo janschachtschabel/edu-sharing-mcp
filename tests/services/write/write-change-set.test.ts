@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildChangeSet, renderChangeSet } from '../../../src/services/write/change-set.js';
+import { addedValues, buildChangeSet, displayValue, renderChangeSet } from '../../../src/services/write/change-set.js';
 import { wloTest } from '../../profile-scope.js';
 
 const BEFORE = {
@@ -257,4 +257,57 @@ wloTest('a vocabulary URI is previewed by its German label', () => {
 test('a value with no label is shown as it is — nothing is invented', () => {
   const cs = buildChangeSet('n1', 'content', {}, { 'cclom:title': ['Brüche verstehen'] });
   assert.match(renderChangeSet(cs), /Brüche verstehen/);
+});
+
+test('addedValues: the values of after the field did not hold, compared case-insensitively', () => {
+  assert.deepEqual(addedValues({ before: ['Mathe', 'Optik'], after: ['Mathe', 'Optik', 'Licht'] }), ['Licht']);
+  assert.deepEqual(addedValues({ before: ['Mathe'], after: ['mathe'] }), []);
+  assert.deepEqual(addedValues({ before: null, after: ['a', 'b'] }), ['a', 'b']);
+  assert.deepEqual(addedValues({ before: ['a'], after: null }), []);
+});
+
+test('displayValue: a vocabulary value is labelled, a free value is shown as it is', () => {
+  assert.equal(displayValue('cclom:title', 'Optik'), 'Optik');
+  assert.notEqual(displayValue('ccm:taxonid', 'http://w3id.org/openeduhub/vocabs/discipline/380'), '');
+});
+
+// ── adding to a field, naming the subject ───────────────────────────────────
+
+test('an added property merges into what the field holds and is marked as an add', () => {
+  const cs = buildChangeSet('node-1', 'content', { 'cclom:general_language': ['de'] }, { 'cclom:general_language': ['en'] },
+    { added: ['cclom:general_language'] });
+  assert.deepEqual(cs.changes[0]?.after, ['de', 'en']);
+  assert.equal(cs.changes[0]?.mode, 'add');
+  assert.deepEqual(addedValues(cs.changes[0]!), ['en']);
+  assert.match(renderChangeSet(cs), /^Sprache: „de“ \+ „en“$/m);
+});
+
+test('a replacing property carries no mode', () => {
+  const cs = buildChangeSet('node-1', 'content', { 'cclom:general_language': ['de'] }, { 'cclom:general_language': ['en'] });
+  assert.equal(cs.changes[0]?.mode, undefined);
+  assert.deepEqual(cs.changes[0]?.after, ['en']);
+});
+
+test('adding a value the field already holds is no change', () => {
+  const cs = buildChangeSet('node-1', 'content', { 'cclom:general_language': ['de'] }, { 'cclom:general_language': ['de'] },
+    { added: ['cclom:general_language'] });
+  assert.equal(cs.changes.length, 0);
+});
+
+test('a named subject opens the preview with its kind, title and id — only over something to confirm', () => {
+  const changed = buildChangeSet('coll-1', 'collection', {}, { 'cclom:title': ['Neu'] },
+    { subject: { collection: true, title: 'Optik' } });
+  assert.match(renderChangeSet(changed), /^Sammlung: „Optik“ \(coll-1\)$/m);
+  const record = buildChangeSet('rec-1', 'content', {}, { 'cclom:title': ['Neu'] },
+    { subject: { collection: false, title: 'Linsen' } });
+  assert.match(renderChangeSet(record), /^Datensatz: „Linsen“ \(rec-1\)$/m);
+  const unchanged = buildChangeSet('rec-1', 'content', { 'cclom:title': ['Neu'] }, { 'cclom:title': ['Neu'] },
+    { subject: { collection: false, title: 'Linsen' } });
+  assert.match(renderChangeSet(unchanged), /^Keine Änderung/);
+});
+
+test('a collection is titled by cm:title first, a record by cclom:title', () => {
+  const props = { 'cm:title': ['Sammlungstitel'], 'cclom:title': ['Recordtitel'] };
+  assert.equal(buildChangeSet('c', 'collection', props, {}).title, 'Sammlungstitel');
+  assert.equal(buildChangeSet('r', 'content', props, {}).title, 'Recordtitel');
 });

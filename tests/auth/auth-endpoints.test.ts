@@ -201,6 +201,9 @@ test('the ticket budget still bounds, and carries the long Retry-After', async (
   await handleAuthEndpoint(postTicket(`${TICKET}bb`), second, d);
   assert.equal(second.out.status, 429);
   assert.equal(second.headers['Retry-After'], '600', 'the distinct-login window, not the per-request one');
+  const body = second.json()!;
+  assert.deepEqual([body['code'], body['retryAfter']], ['too_many_logins', 600], 'body and header carry the same wait');
+  assert.match(String(body['error']), /Zu viele/, 'the text stays for a person');
 });
 
 test('without its own limiter the ticket path falls back to the tighter budget', async (t) => {

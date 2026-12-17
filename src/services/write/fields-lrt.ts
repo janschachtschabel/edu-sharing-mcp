@@ -12,7 +12,7 @@
 
 import { resolveLrt, LRT_CONCEPTS } from '../../vocabs/vocabs-lrt.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
-import { suggestFromEntries } from '../../vocabs/vocab-suggest.js';
+import { suggestFromEntries, lookupVocabularyHint } from '../../vocabs/vocab-suggest.js';
 import type { FieldValidation } from './fields.js';
 
 /** How many near misses to offer for an unknown content type. */
@@ -53,7 +53,7 @@ export function validateContentTypes(values: string[]): FieldValidation {
       const near = suggestFromEntries(v, LRT_CONCEPTS, LRT_SUGGESTIONS);
       return reject(
         `„${sanitizeText(v)}“ ist kein bekannter Inhaltstyp.` +
-          (near.length ? ` Meintest du: ${near.join(', ')}?` : ''),
+          (near.length ? ` Meintest du: ${near.join(', ')}?` : lookupVocabularyHint('lrt')),
       );
     }
     uris.push(r.uri);

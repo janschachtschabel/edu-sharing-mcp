@@ -95,7 +95,7 @@ export function registerContentTextTool(server: McpServer, readingWidgetUri?: st
           structuredContent: result,
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf des Volltextes', err);
+        return toolError('Fehler beim Abruf des Volltextes', err, { json: params.outputFormat === 'json' });
       }
     },
   });

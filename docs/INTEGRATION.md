@@ -3,7 +3,7 @@
 Für das Team und für Entwicklerinnen und Entwickler, die einen Chatbot oder eine
 andere Anwendung anbinden. Ein Dokument, drei Fragen:
 
-1. **[Welche Werkzeuge gibt es?](#1-die-41-mcp-werkzeuge)** — alle 41, gruppiert.
+1. **[Welche Werkzeuge gibt es?](#1-die-mcp-werkzeuge)** — alle, gruppiert.
 2. **[Welche Adressen kann ich von außen aufrufen?](#2-alle-adressen-von-außen)** — MCP, REST, Seiten, OAuth.
 3. **[Was muss ich über das Verhalten wissen?](#3-verhalten-das-die-integration-betrifft)** — die Regeln, an denen Integrationen sonst scheitern.
 
@@ -11,9 +11,9 @@ Ergänzende Dokumente: [TOOLS.md](TOOLS.md) (Chat-Trigger je Werkzeug),
 [AUTH.md](AUTH.md) (Anmeldung im Detail), [SKILLS.md](SKILLS.md) (Redaktion),
 [DEPLOYMENT.md](DEPLOYMENT.md) (Betrieb), [PRIVACY.md](PRIVACY.md).
 
-> Alle Angaben sind am 2026-08-09 gegen den Quelltext geprüft. Die
-> Werkzeugliste stammt aus einem tatsächlich gestarteten Server, nicht aus einer
-> Aufzählung von Hand.
+> Alle Angaben sind am 2026-08-09 gegen den Quelltext geprüft; die
+> Werkzeugliste am 2026-12-11 erneut gegen einen tatsächlich gestarteten Server
+> (WLO-Profil mit Textextraktionsdienst), nicht gegen eine Aufzählung von Hand.
 
 ---
 
@@ -22,7 +22,7 @@ Ergänzende Dokumente: [TOOLS.md](TOOLS.md) (Chat-Trigger je Werkzeug),
 | | |
 |---|---|
 | **Protokoll** | MCP über Streamable HTTP (`POST`), plus stdio für lokale Nutzung |
-| **Werkzeuge** | 42 — 28 lesend, 14 kuratierend (schreibend) |
+| **Werkzeuge** | 33 lesende und 23 kuratierende (schreibende) Werkzeuge; dazu vier b-api-Werkzeuge, wenn `BAPI_FLOWS` gesetzt ist |
 | **Ohne Anmeldung** | Voller Lesezugriff. Kein Login nötig, keine Registrierung |
 | **Mit Anmeldung** | Zusätzlich Schreiben mit den Rechten des eigenen WLO-Kontos |
 | **Zusätzlich** | Öffentliche REST-API (`/api/*`, nur lesend), 4 Widgets, Launcher-Seite |
@@ -32,7 +32,7 @@ Im Folgenden steht `<BASIS>` für diese Adresse.
 
 ---
 
-## 1. Die 42 MCP-Werkzeuge
+## 1. Die MCP-Werkzeuge
 
 Alle Aufrufenden sehen **dieselbe Liste**, auch anonym. Die kuratierenden
 Werkzeuge stehen immer in `tools/list`, deklarieren `oauth2` und **verweigern
@@ -43,9 +43,9 @@ trägt dann die Aufforderung, mit der der Client die Anmeldung startet.
 auf — also fordert nichts jemals eine Anmeldung an, und ein Connector bleibt für
 immer anonym.
 
-### 1.1 Lesen — 28 Werkzeuge (`noauth`)
+### 1.1 Lesen — 33 Werkzeuge (`noauth`)
 
-**Suchen (5)**
+**Suchen (8)**
 
 | Werkzeug | Zweck |
 |---|---|
@@ -54,6 +54,9 @@ immer anonym.
 | `search_collections` | Nur Sammlungen und Themenseiten |
 | `search_within_collection` | Innerhalb *einer* Sammlung (lokal über bis zu 100 direkte Kinder) |
 | `search_topic_pages` | Themenseiten samt Varianten und URLs |
+| `search_content_many` | Mehrere Inhaltssuchen in einem Aufruf, je wenige Treffer in Kurzform |
+| `count_content_matches` | Zählt für viele Suchanfragen zugleich, wie viele Inhalte passen |
+| `find_content_by_url` | Prüft, ob es zu Web-Adressen schon einen Datensatz gibt (nur wo das Profil nach `ccm:wwwurl` suchen kann) |
 
 **Einzelne Datensätze (6)**
 
@@ -75,12 +78,14 @@ immer anonym.
 | `get_wikipedia_summary` | Wikipedia-Anriss oder Volltext (Ergänzung, kein OER) |
 | `get_url_text` ⚠️ | Text hinter einer **beliebigen** Web-Adresse. Als **unsicher** deklariert, im Docker-Deployment ab Werk aus |
 
-**Struktur & Navigation (4)**
+**Struktur & Navigation (6)**
 
 | Werkzeug | Zweck |
 |---|---|
 | `get_collection_contents` | Inhalte einer Sammlung |
 | `browse_collection_tree` | Sammlungsbaum als Textbaum |
+| `list_collection_tree` | Teilbaum unter einer Sammlung flach, mit Pfaden und in Seiten |
+| `get_collection_overview` | EINE Sammlung auf einen Blick, mit allen Teilen in einem Aufruf |
 | `list_top_collections` | Die Fachportale (oberste Ebene) |
 | `get_topic_page_content` | Eine Themenseite als Schwimmlinien, fertig zum Rendern |
 
@@ -104,11 +109,11 @@ immer anonym.
 > für **diese** Sammlung vorgesehen ist. Beide enden bei `get_skill`.
 >
 > `SKILL_TOOL_MODE=one-tool` ersetzt **nur die Suche** durch
-> `get_skill_for_task` (die Zahl bleibt bei 42). `get_skill` und
+> `get_skill_for_task` (die Zahl bleibt gleich). `get_skill` und
 > `get_skill_registry` bleiben — die Freigabeliste besteht aus nodeIds, und
 > `get_skill` ist das einzige Werkzeug, das eine annimmt.
 >
-> `DISABLE_SKILL_SEARCH=1` nimmt `search_skill` heraus (dann 41), wenn
+> `DISABLE_SKILL_SEARCH=1` nimmt `search_skill` heraus (dann eins weniger), wenn
 > Skills ausschließlich über die freigebende Sammlung gefunden werden sollen.
 >
 > **Der Katalog kommt bei Sammlungs-Ergebnissen mit — ohne Zusatzabruf.** Ein
@@ -146,7 +151,7 @@ immer anonym.
 | `health_check` | Erreichbarkeit des Repositorys |
 | `auth_status` | Mit welcher Identität diese Sitzung arbeitet und was sie darf |
 
-### 1.2 Kuratieren — 14 Werkzeuge (`oauth2`)
+### 1.2 Kuratieren — 23 Werkzeuge (`oauth2`)
 
 Alle verlangen eine Anmeldung, alle laufen **zweistufig**: erst Vorschau mit
 Änderungsmenge und Einmal-Token, dann Bestätigung. Jeder Schreibvorgang wird
@@ -156,21 +161,51 @@ danach **zurückgelesen**.
 |---|---|
 | `create_content` | Datensatz anlegen |
 | `update_content` | Metadaten und/oder Datei ändern |
+| `update_contents` | Metadaten vieler Datensätze mit **einer** Bestätigung ändern (Plan) |
 | `delete_content` | Datensatz löschen |
 | `submit_content` | Zur redaktionellen Prüfung einreichen |
+| `submit_contents` | Viele Datensätze mit **einer** Bestätigung einreichen (Plan) |
+| `attach_fulltext` | Volltext an einem Datensatz ohne Datei ablegen |
+| `attach_fulltexts` | Volltexte für viele Datensätze mit **einer** Bestätigung ablegen (Plan) |
+| `delete_own_content` | Bis zu 10 eigene Datensätze aus dem persönlichen Bereich löschen (Papierkorb) |
 | `create_collection` | Sammlung anlegen |
 | `rename_collection` | Sammlung umbenennen |
+| `create_collection_tree` | Einen Baum von Untersammlungen mit **einer** Bestätigung anlegen (Plan) |
 | `delete_collection` | Sammlung löschen |
+| `delete_collections` | Viele **leere** Sammlungen mit **einer** Bestätigung löschen (Plan) |
 | `add_to_collection` | Material in eine Sammlung legen |
+| `add_to_collections` | Viele Materialien mit **einer** Bestätigung in Sammlungen aufnehmen (Plan) |
 | `remove_from_collection` | Material aus einer Sammlung nehmen |
+| `remove_from_collections` | Viele Zuordnungen mit **einer** Bestätigung lösen (Plan) |
 | `update_collection_text` | Kompendialtext schreiben |
 | `set_topic_page` | Festlegen, **welche Variante** eine Themenseite öffentlich rendert |
 | `suggest_metadata` | Metadaten *vorschlagen* statt ändern |
 | `list_suggestions` | Offene Vorschläge auflisten |
 | `decide_suggestion` | Vorschlag annehmen oder ablehnen |
 
+> **Pläne (die sieben Werkzeuge mit Mehrzahl im Namen):** eine Vorschau, **ein**
+> Bestätigungsschlüssel. Mit ihm läuft der Plan in Abschnitten von ca. 40 s;
+> antwortet er mit `complete: false`, wird mit demselben Schlüssel (oder dem
+> `continuationToken`) fortgesetzt — nichts wird doppelt ausgeführt. Der
+> Schlüssel gehört der Identität, die die Vorschau erzeugt hat: eine andere
+> Anmeldung erhält `confirm_invalid` (`mismatch`), und der Schlüssel bleibt
+> unverbraucht. **Ausnahme vom Einmal-Token:** dieselbe Identität darf ihn
+> innerhalb von 30 Minuten erneut vorlegen, um fortzusetzen oder das Ergebnis
+> noch einmal zu erhalten. Pläne liegen im Arbeitsspeicher **einer** Instanz und
+> sind nach einem Neustart weg (`plan_expired` — neue Vorschau, neue
+> Bestätigung); dazu `plan_mismatch` und `too_many_plans`, siehe
+> [ERROR-CODES.md](ERROR-CODES.md).
+
 > **Für Chatbots wichtig:** `set_topic_page` ist das einzige Werkzeug, dessen
 > Ergebnis **sofort öffentlich** sichtbar ist.
+
+### 1.2a b-api-Flows — 4 Werkzeuge, nur mit `BAPI_FLOWS`
+
+`list_flows`, `flow_status`, `cancel_flow`, `start_flow`: Abläufe der b-api,
+aufgerufen über den b-api-Proxy des Repositorys als die angemeldete Person.
+Registriert nur, wenn der Betreiber in `BAPI_FLOWS` Flows freigibt;
+`start_flow` läuft zweistufig wie die kuratierenden Werkzeuge. Einzelheiten:
+[TOOLS.md](TOOLS.md), [ERROR-CODES.md](ERROR-CODES.md).
 
 ### 1.3 Widgets (4)
 
@@ -194,7 +229,8 @@ MCP-Ressourcen: `search-results`, `topic-page`, `reading`, `browse`.
 ### 2.2 Öffentliche REST-API — nur lesend, ohne Anmeldung
 
 Für alles, was kein MCP spricht: klassische Backends, Nicht-MCP-KI-Werkzeuge,
-der Prompt-Launcher. `GET`, `CORS: *`.
+der Prompt-Launcher. `GET`, `CORS: *`. Die vollständige, maschinenlesbare
+Beschreibung dieser Instanz liefert `GET <BASIS>/openapi.yaml` (OpenAPI 3.1).
 
 | Adresse | Wichtigste Parameter |
 |---|---|
@@ -204,8 +240,8 @@ der Prompt-Launcher. `GET`, `CORS: *`.
 | `GET <BASIS>/api/compendium` | `ids` oder `nodeId` — die redaktionellen Kompendialtexte |
 | `GET <BASIS>/api/topic-page` | `collectionId` oder `variantId`, optional `targetGroup` — eine Themenseite als Schwimmlinien |
 | `GET <BASIS>/api/wikipedia` | `q` (Pflicht), `lang`, `sections` (1–3) — Wikipedia-Anriss |
-| `GET <BASIS>/api/skills` | *(keine)* — Liste der Skills |
-| `GET <BASIS>/api/skills/<id>` | Das rohe Markdown eines Skills |
+| `GET <BASIS>/api/skills` | *(keine)* — Verzeichnis der statischen REST-Anleitungsseiten des Profils (keine Repository-Skills; ohne Seitenkatalog 404) |
+| `GET <BASIS>/api/skills/<id>` | Das rohe Markdown einer solchen Anleitungsseite |
 
 > **Die Pfad-Form ist für KI-Abrufschichten die bessere Wahl.** Live diagnostiziert
 > (2026-07-17): manche entfernen bei selbst gebauten URLs den Query-String, und
@@ -275,13 +311,19 @@ Für Clients mit einem Header-Feld: einmal `/auth` besuchen, den Block als
 
 ### 3.1 Ausgabeformat
 
-22 der 42 Werkzeuge nehmen `outputFormat: "markdown" | "json"`. Standard ist Markdown
+Die meisten lesenden Werkzeuge nehmen `outputFormat: "markdown" | "json"`. Standard ist Markdown
 (sparsamer im Kontextfenster); der vollständige Envelope reist ohnehin in
 `structuredContent` mit. Ein abschließender `_queryMeta`-Textblock trägt den
 maschinenlesbaren Suchkontext (Kriterien, Paginierung, Repository-URL).
 
 **Wichtig:** `_queryMeta.criteria` nennt nur, was **tatsächlich** gesucht wurde.
 Ein Filter, den der Server verwerfen musste, steht dort nicht.
+
+**Fehler** tragen einen Code: `isError: true` und `structuredContent.error.code`
+(`upstream_busy` mit `retryAfter`, `not_found`, `forbidden`, `auth_required` …);
+Schreibwerkzeuge sagen zusätzlich mit `outcomeOpen`, ob trotz des Fehlers etwas
+geschrieben worden sein kann. Teilantworten nennen Fehlendes in `missing`, statt
+eine leere Liste zu liefern. Referenz: [ERROR-CODES.md](ERROR-CODES.md).
 
 ### 3.2 Lizenzfilter — die drei Regeln, die überraschen
 
@@ -299,8 +341,9 @@ nachnutzbar.
    Ergebnis lässt sich deshalb unterscheiden: *mit* diesem Hinweis heißt es
    „nichts mit genau dieser Lizenz", *ohne* ihn hat die Suche selbst nichts
    gefunden.
-3. **`OER` wird als fünf getrennte Suchen beantwortet.** Ab Seite 2 ist das
-   Ergebnis deshalb keine Fortsetzung, sondern die zweite Seite *jeder* der fünf
+3. **`OER` wird als vier getrennte Suchen beantwortet** (`CC_0`, `PDM`, `CC_BY`,
+   `CC_BY_SA`). Ab Seite 2 ist das
+   Ergebnis deshalb keine Fortsetzung, sondern die zweite Seite *jeder* der vier
    Lizenzen. Zum verlässlichen Weiterblättern die gesehenen IDs über
    `excludeNodeIds` mitgeben — der Server weist darauf hin.
 

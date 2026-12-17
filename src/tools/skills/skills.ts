@@ -328,7 +328,7 @@ function registerSearchSkill(server: McpServer, collectionId: string): void {
 
 ` : '') + renderCatalogue(skills, params.query) }] };
       } catch (err) {
-        return toolError('Fehler bei der Skill-Suche', err);
+        return toolError('Fehler bei der Skill-Suche', err, { json: params.outputFormat === 'json' });
       }
     },
   );
@@ -360,7 +360,7 @@ function registerGetSkill(server: McpServer, finder: SkillFinder): void {
         }
         return { content: [{ type: 'text' as const, text: renderSkill(skill) }] };
       } catch (err) {
-        return toolError('Fehler beim Laden des Skills', err);
+        return toolError('Fehler beim Laden des Skills', err, { json: params.outputFormat === 'json' });
       }
     },
   );
@@ -398,7 +398,7 @@ function registerGetSkillForTask(server: McpServer, collectionId: string): void 
         return { content: [{ type: 'text' as const, text:
           [renderSkill(picked.skill), ...alternatives].join('\n') }] };
       } catch (err) {
-        return toolError('Fehler beim Laden des Skills', err);
+        return toolError('Fehler beim Laden des Skills', err, { json: params.outputFormat === 'json' });
       }
     },
   );

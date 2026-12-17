@@ -22,13 +22,26 @@ import { collectionTreeListTexts } from '../tools/collections/collection-tree-li
 import { collectionsTexts } from '../tools/collections/collections.texts.js';
 import { compendiumTexts } from '../tools/collections/compendium.texts.js';
 import { contentCountTexts } from '../tools/search/content-count.texts.js';
+import { contentSearchManyTexts } from '../tools/search/content-search-many.texts.js';
+import { collectionArgTexts } from '../tools/collections/collection-arg.texts.js';
+import { sharedTexts } from '../tools/shared.texts.js';
 import { contentSearchTexts } from '../tools/search/content-search.texts.js';
 import { contentTextTexts } from '../tools/nodes/content-text.texts.js';
 import { curationCollectionsTexts } from '../tools/curation/curation-collections.texts.js';
 import { curationCompendiumTexts } from '../tools/curation/curation-compendium.texts.js';
 import { curationContentTexts } from '../tools/curation/curation-content.texts.js';
+import { curationUpdateManyTexts } from '../tools/curation/curation-update-many.texts.js';
+import { curationAddManyTexts } from '../tools/curation/curation-add-many.texts.js';
+import { curationRemoveManyTexts } from '../tools/curation/curation-remove-many.texts.js';
+import { curationSubmitManyTexts } from '../tools/curation/curation-submit-many.texts.js';
+import { curationFulltextsTexts } from '../tools/curation/curation-fulltexts.texts.js';
+import { curationTreeTexts } from '../tools/curation/curation-tree.texts.js';
+import { curationDeleteEmptyTexts } from '../tools/curation/curation-delete-empty.texts.js';
 import { curationDecideTexts } from '../tools/curation/curation-decide.texts.js';
+import { bapiFlowTexts } from '../tools/bapi/bapi-flows.texts.js';
+import { curationDeleteOwnTexts } from '../tools/curation/curation-delete-own.texts.js';
 import { curationDeleteTexts } from '../tools/curation/curation-delete.texts.js';
+import { curationFulltextTexts } from '../tools/curation/curation-fulltext.texts.js';
 import { curationFieldsTexts } from '../tools/curation/curation-fields.texts.js';
 import { curationSuggestionsTexts } from '../tools/curation/curation-suggestions.texts.js';
 import { curationTopicPageTexts } from '../tools/curation/curation-topic-page.texts.js';
@@ -55,14 +68,27 @@ export const TOOL_TEXTS = {
   ...collectionsTexts,
   ...compendiumTexts,
   ...contentCountTexts,
+  ...contentSearchManyTexts,
+  ...collectionArgTexts,
+  ...sharedTexts,
   ...contentSearchTexts,
   ...contentTextTexts,
   ...curationCollectionsTexts,
   ...curationCompendiumTexts,
   ...curationContentTexts,
+  ...curationUpdateManyTexts,
+  ...curationAddManyTexts,
+  ...curationRemoveManyTexts,
+  ...curationSubmitManyTexts,
+  ...curationFulltextsTexts,
+  ...curationTreeTexts,
+  ...curationDeleteEmptyTexts,
   ...curationDecideTexts,
   ...curationDeleteTexts,
+  ...curationDeleteOwnTexts,
+  ...bapiFlowTexts,
   ...curationFieldsTexts,
+  ...curationFulltextTexts,
   ...curationSuggestionsTexts,
   ...curationTopicPageTexts,
   ...findByUrlTexts,

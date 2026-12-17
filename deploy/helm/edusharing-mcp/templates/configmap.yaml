@@ -1,0 +1,39 @@
+{{- $secret := splitList " " (include "edusharing-mcp.secretKeys" .) -}}
+{{- $fixed := splitList " " (include "edusharing-mcp.fixedKeys" .) -}}
+{{- $settings := splitList " " (include "edusharing-mcp.chartSettings" .) -}}
+{{- if eq (int .Values.service.port.management) (int .Values.service.port.api.internal) -}}
+{{- fail "service.port.management must differ from service.port.api.internal — with equal ports the server opens no second listener" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "edusharing_common_lib.names.name" . }}-env
+  labels: {{ include "edusharing_common_lib.labels" . | nindent 4 }}
+data:
+  # Set by the chart, not by `config`: each is tied to another object.
+  PORT: {{ .Values.service.port.api.internal | quote }}
+  INTERNAL_PORT: {{ .Values.service.port.management | quote }}
+  AUTH_REGISTRY_PATH: "/data/access-registry.json"
+  # The server has no default repository and refuses to start without one, so
+  # the chart refuses to render without one rather than ship a pod that
+  # crash-loops.
+  REPOSITORY_URL: {{ required "config.REPOSITORY_URL is required: the edu-sharing repository this instance serves (…/edu-sharing)" .Values.config.REPOSITORY_URL | quote }}
+  {{- range $name, $value := .Values.config }}
+  {{- if and (not (has $name $settings)) (ne $name "REPOSITORY_URL") }}
+  {{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" $name) }}
+  {{- fail (printf "config.%s is neither an environment variable (CAPITALS) nor a setting of the chart (%s)" $name (join ", " $settings)) }}
+  {{- end }}
+  {{- if has $name $secret }}
+  {{- fail (printf "config.%s: this is a credential — put it into the Secret named by config.existingSecret, never into values" $name) }}
+  {{- end }}
+  {{- if has $name $fixed }}
+  {{- fail (printf "config.%s is set by the chart itself (service.port.*, the /data mount)" $name) }}
+  {{- end }}
+  {{- if not (kindIs "string" $value) }}
+  {{- fail (printf "config.%s must be a string — quote it (or use --set-string); a bare number can render in scientific notation" $name) }}
+  {{- end }}
+  {{- if ne $value "" }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}

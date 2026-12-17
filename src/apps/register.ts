@@ -11,11 +11,12 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { withErrorBranch } from './output-schema.js';
 
 import { log } from '../server/logger.js';
 import { isUnsafeToolDisabled } from '../tools/unsafe-tools.js';
 import { toolAvailable } from '../server/capabilities.js';
-import { unsupportedParamNotice, withoutUnavailableParams } from '../tools/profile-params.js';
+import { unsupportedParamNotice, unsupportedParamNotices, withoutUnavailableParams } from '../tools/profile-params.js';
 
 /** Result shape a WLO tool handler returns (a CallToolResult subset). */
 export interface ToolResult {
@@ -83,6 +84,12 @@ export interface ToolDef {
    * dropped by schema validation without a word.
    */
   hiddenParams?: readonly string[];
+  /**
+   * Keep the input object open although nothing is hidden, so a key the tool
+   * does not declare reaches the handler, which names it instead of the schema
+   * validation stripping it unseen.
+   */
+  openInput?: boolean;
   // The SDK validates args against the tool's zod schema before this seam;
   // typing it `unknown` would force a cast into all ~40 tool handlers for no
   // added check.
@@ -160,9 +167,9 @@ export function registerMcpTool(
   const config: Record<string, unknown> = {
     title: def.title,
     description: def.description,
-    inputSchema: def.hiddenParams?.length ? z.object(def.inputSchema).loose() : def.inputSchema,
+    inputSchema: def.hiddenParams?.length || def.openInput ? z.object(def.inputSchema).loose() : def.inputSchema,
   };
-  if (def.outputSchema) config.outputSchema = def.outputSchema;
+  if (def.outputSchema) config.outputSchema = withErrorBranch(def.outputSchema);
   if (def.annotations) config.annotations = def.annotations;
   if (def.widgetUri) config._meta = widgetMeta(def);
   if (def.securitySchemes) {
@@ -186,6 +193,11 @@ export function registerMcpTool(
  * enrichment had run and found nothing — a claim about the content when the
  * reason is the instance. The notice is its own text block right after the
  * first, so a JSON first block stays parseable; an error result is left as is.
+ *
+ * The same notice goes into `structuredContent.notices` as
+ * `{code: 'capability_missing', param, capability}`, because a client that
+ * reads the structured result alone never sees a text block. Every advertised
+ * success shape declares the field (`withErrorBranch`).
  */
 export function withUnsupportedParamNotice(
   result: ToolResult,
@@ -196,5 +208,9 @@ export function withUnsupportedParamNotice(
   const text = unsupportedParamNotice(args, hiddenParams);
   if (!text) return result;
   const notice = { type: 'text' as const, text };
-  return { ...result, content: [...result.content.slice(0, 1), notice, ...result.content.slice(1)] };
+  const structured = result.structuredContent;
+  const withNotices = structured && typeof structured === 'object' && !Array.isArray(structured)
+    ? { structuredContent: { ...structured, notices: unsupportedParamNotices(args, hiddenParams) } }
+    : {};
+  return { ...result, ...withNotices, content: [...result.content.slice(0, 1), notice, ...result.content.slice(1)] };
 }

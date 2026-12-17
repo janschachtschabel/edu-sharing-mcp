@@ -8,18 +8,27 @@
  * http-app.ts (where the testable dispatch wiring lives), and listens.
  */
 
+import './server/logger-stdout.js';
 import http from 'node:http';
 import { REPOSITORY_URL, requireRepositoryUrl, resolvePositiveInt, resolveNonNegativeInt } from './repo/repo-api.js';
-import { log } from './server/logger.js';
+import { log, logLevelFrom } from './server/logger.js';
 import { requireProfile } from './profile/profile.js';
+import { logFlowConfig } from './services/bapi/jobs.js';
 import { applyProfileTexts } from './profile/profile-texts.js';
 import { startVocabularyDriftCheck } from './profile/profile-snapshot.js';
 import { createDistinctValueLimiter, createRateLimiter } from './server/rate-limit.js';
 import { streamableHttpOptions } from './server/mcp-transport.js';
 import { createHttpRequestHandler } from './server/http-app.js';
+import { parseTrustedProxies, trustedProxyWarnings } from './server/trusted-proxies.js';
+import { installGracefulShutdown, trackRequests } from './server/shutdown.js';
 import { verifyConfiguredCredential } from './auth/identity.js';
 import { resolveAccessSupport } from './auth/access-setup.js';
 import { startSkillRegistryCache } from './services/skill-registry-cache.js';
+import { startReadinessProbe } from './services/upstream-readiness.js';
+import { metricsTokenFrom, metricsTokenRejected } from './rest/metrics-route.js';
+import {
+  createInternalHandler, internalPortExposure, internalPortIsOpen, resolveInternalBind,
+} from './rest/internal-port.js';
 import { setAccessSupport } from './auth/credential.js';
 
 // No repository, no server: there is deliberately no built-in target. A
@@ -28,6 +37,7 @@ import { setAccessSupport } from './auth/credential.js';
 try {
   requireRepositoryUrl();
   requireProfile();
+  logFlowConfig();
   // Before createMcpServer: the first tool text lookup seals the layers.
   applyProfileTexts();
 } catch (err) {
@@ -90,12 +100,48 @@ const AUTH_CREDENTIAL_LIMIT =
 const TICKET_CREDENTIAL_LIMIT =
   resolveNonNegativeInt(process.env['TICKET_CREDENTIAL_LIMIT'], 200, 'TICKET_CREDENTIAL_LIMIT');
 
+// Interval of the repository probe behind GET /ready, in ms; 0 = no periodic
+// probe (then /ready probes on demand, still at most once per 30 s).
+// The logger reads LOG_LEVEL itself; an unknown name keeps `info`, and says so.
+if (process.env['LOG_LEVEL']?.trim() && !logLevelFrom(process.env['LOG_LEVEL'])) {
+  log.warn('LOG_LEVEL is not one of debug, info, warn, error — using info', { variable: 'LOG_LEVEL' });
+}
+const READY_PROBE_MS = resolveNonNegativeInt(process.env['READY_PROBE_MS'], 30_000, 'READY_PROBE_MS');
+
+// `GET /metrics` on the public port answers only to this Bearer token, and
+// exists only when one is set. Shorter than 16 characters leaves it off.
+const METRICS_TOKEN = metricsTokenFrom(process.env['METRICS_TOKEN']);
+if (metricsTokenRejected(process.env['METRICS_TOKEN'])) {
+  log.warn('METRICS_TOKEN is too short to be a secret (needs 16 characters) — /metrics stays off');
+}
+
+// Optional second listener for /health, /ready and /metrics only
+// (`rest/internal-port.ts`). 0 = none.
+const INTERNAL_PORT = resolveNonNegativeInt(process.env['INTERNAL_PORT'], 0, 'INTERNAL_PORT');
+// The interface that listener binds. Unset = every interface.
+const INTERNAL_BIND_ADDR = resolveInternalBind(process.env['INTERNAL_BIND_ADDR']);
+const INTERNAL_PORT_OPEN = internalPortIsOpen(PORT, INTERNAL_PORT);
+// INTERNAL_PATHS_PUBLIC=0 leaves /ready and /metrics to the internal port —
+// which only works where one is open; elsewhere the switch would remove them,
+// so it is ignored and said. /health stays public for a liveness probe.
+const INTERNAL_ONLY = /^(0|false|no)$/i.test((process.env['INTERNAL_PATHS_PUBLIC'] ?? '').trim());
+if (INTERNAL_ONLY && !INTERNAL_PORT_OPEN) {
+  log.warn('INTERNAL_PATHS_PUBLIC=0 needs an INTERNAL_PORT other than PORT — /ready and /metrics stay on the public port');
+}
+
 // When true, derive the client IP from X-Forwarded-For (the rightmost,
 // proxy-appended hop — see clientKey) instead of the socket address — required
 // for correct per-client rate limiting behind a reverse proxy (nginx, …). Off by
 // default because X-Forwarded-For must not be trusted when the server is directly
 // exposed (no appending proxy → the whole header is client-controlled).
 const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env['TRUST_PROXY'] ?? '');
+
+// Networks of the b-api's proxy whose X-Forwarded-For names the caller, so
+// that its callers get budgets of their own (`server/trusted-proxies.ts`).
+// Unset = none. What is wrong with the value is said at start, never silently.
+const TRUSTED_PROXIES = parseTrustedProxies(process.env['TRUSTED_PROXY_CIDRS']);
+for (const w of trustedProxyWarnings(TRUSTED_PROXIES)) log.warn(w.message, w.fields);
+if (TRUSTED_PROXIES.networks) log.info('trusted proxy networks', { networks: TRUSTED_PROXIES.networks });
 
 // MCP response mode, resolved once from the environment: JSON (default, maximal
 // client compatibility) vs. real SSE streaming when MCP_SSE is truthy — the
@@ -112,19 +158,54 @@ process.on('unhandledRejection', (reason) => {
   });
 });
 
-const httpServer = http.createServer(createHttpRequestHandler({
+const requests = trackRequests(createHttpRequestHandler({
   rateLimiter: createRateLimiter(RATE_LIMIT_RPM),
   apiRateLimiter: createRateLimiter(API_RATE_LIMIT_RPM),
   authAbuseLimiter: createDistinctValueLimiter(AUTH_CREDENTIAL_LIMIT),
   ticketAbuseLimiter: createDistinctValueLimiter(TICKET_CREDENTIAL_LIMIT),
   maxBodyBytes: MAX_BODY_BYTES,
   trustProxy: TRUST_PROXY,
+  ...(TRUSTED_PROXIES.trusts ? { trustedProxies: TRUSTED_PROXIES.trusts } : {}),
   streamOptions,
   // The origin the OAuth discovery documents name as their own. Read here and
   // passed in, like every other environment value: `auth/oauth-metadata.ts` is
   // pure so the decision it makes is testable, which this file is not.
   publicBaseUrl: process.env['PUBLIC_BASE_URL'],
+  ...(METRICS_TOKEN ? { metricsToken: METRICS_TOKEN } : {}),
+  ...(INTERNAL_ONLY && INTERNAL_PORT_OPEN ? { internalPathsPublic: false } : {}),
 }));
+const httpServer = http.createServer(requests.listener);
+// A stop signal lets the work in hand finish before the process ends, instead
+// of cutting it — and makes SIGTERM end the process at all when it runs as PID
+// 1 in a container, where Node ignores the signal without a handler. The
+// internal port is unref'd and needs no part in it: it carries probes only,
+// and closes with the process.
+installGracefulShutdown({ server: httpServer, requests });
+
+if (INTERNAL_PORT_OPEN) {
+  const internal = http.createServer(createInternalHandler(METRICS_TOKEN ? { metricsToken: METRICS_TOKEN } : {}));
+  internal.requestTimeout = 30_000;
+  internal.headersTimeout = 15_000;
+  // A probe port must not keep the process alive on its own.
+  internal.unref();
+  // A port that cannot be opened is logged, not fatal: the public port still
+  // answers the same three paths.
+  internal.on('error', (err) => {
+    log.error('INTERNAL_PORT could not be opened', { port: INTERNAL_PORT, error: err.message });
+  });
+  const exposure = internalPortExposure({
+    ...(INTERNAL_BIND_ADDR ? { bindAddr: INTERNAL_BIND_ADDR } : {}),
+    ...(METRICS_TOKEN ? { metricsToken: METRICS_TOKEN } : {}),
+  });
+  if (exposure) log.warn(exposure, { port: INTERNAL_PORT });
+  const listening = () => log.info('internal port listening', {
+    port: INTERNAL_PORT, ...(INTERNAL_BIND_ADDR ? { bind: INTERNAL_BIND_ADDR } : {}), paths: ['/health', '/ready', '/metrics'],
+  });
+  if (INTERNAL_BIND_ADDR) internal.listen(INTERNAL_PORT, INTERNAL_BIND_ADDR, listening);
+  else internal.listen(INTERNAL_PORT, listening);
+} else if (INTERNAL_PORT) {
+  log.warn('INTERNAL_PORT equals PORT — no second listener is opened; the three paths are on the public port anyway');
+}
 
 // Bound how long a client may take to SEND a request (slow-body / slow-header
 // protection) — tiny MCP JSON-RPC bodies need only a fraction of this. These
@@ -164,6 +245,9 @@ httpServer.listen(PORT, () => {
   // interval is unref'd, so a cold cache costs a caller the pointer line and
   // never a wait.
   startSkillRegistryCache();
+  // Readiness: the first probe is the warm-up call after a start, the periodic
+  // ones keep the connection and the search path warm and feed GET /ready.
+  startReadinessProbe(READY_PROBE_MS);
   // Compares the profile's vocabulary snapshot with the repository once and
   // logs differences; the snapshot stays in effect either way.
   startVocabularyDriftCheck();

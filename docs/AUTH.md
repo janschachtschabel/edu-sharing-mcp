@@ -58,6 +58,15 @@ Two scopes worth stating explicitly:
   without a login.
 - **Write permission is not the same as authentication.** `services/write/credential-gate.ts`
   decides it separately, and it is stricter.
+- **A call through the b-api's proxy is anonymous unless it brings a login of
+  its own.** The b-api's generic proxy puts its delegation token into the call
+  (`Authorization: Bearer bdt_…`, or `X-Bapi-Delegation`). That token is the
+  b-api's, for calls back to the b-api; it is no login here, never reaches the
+  repository, and earns no 401. Such a call never borrows the service account:
+  an agent behind the b-api must not see more than the person it acts for.
+  A person's own login in `Authorization` beside `X-Bapi-Delegation` is theirs.
+  The rule lives in `auth/bapi-delegation.ts`; every entry point reads a login
+  through `ownAuthorization` (guard in `tests/guards/shared-rule-discipline.test.ts`).
 
 ---
 
@@ -111,14 +120,14 @@ everything and people fetch a new one. Inconvenient beats unsafe, so *every*
 failure here closes the door: only an **absent** file counts as "first start". A
 present-but-unreadable or malformed one disables the feature and logs why.
 
-**It holds ids, never credentials** — `{ jti, label, iat }` and nothing else,
+**It holds ids, never credentials** — `{ jti, label, iat }` plus, for a ticket-derived block, its kind `k: 'ticket'`, and nothing else,
 asserted by test. It is also the only module in this project that writes to disk
 at runtime, which is why the container mounts exactly one writable volume and
 keeps everything else read-only. `tests/guards/shared-rule-discipline.test.ts` enforces
 that claim against the source rather than trusting this paragraph.
 
 Writes are serialised and **undone on failure**, so the list never grants what it
-could not record. Ten blocks per WLO account; the oldest is evicted beyond that,
+could not record. Ten blocks per WLO account **and per kind** (pasted and ticket-derived are counted apart, `MAX_BLOCKS_PER_LABEL`); the oldest is evicted beyond that,
 because nothing removes an entry on its own — both revocation paths below need a
 person to act.
 
@@ -291,7 +300,8 @@ POST /auth/ticket          {"ticket": "TICKET_…"}
   → 200 {"ok": true, "block": "wlo2.…", "authority": "…", "displayName": "…"}
   → 400  ticket refused (invalid, expired, or the repository was unreachable — deliberately indistinguishable)
   → 404  this deployment does not issue blocks (no AUTH_PRIVATE_KEY)
-  → 429  too many distinct credentials from this address
+  → 429  too many distinct credentials from this address: {"error", "code": "too_many_logins", "retryAfter"},
+         Retry-After = the rest of that address's window (docs/ERROR-CODES.md §6)
 ```
 
 The block carries `k: 'ticket'` in its payload and decodes to
@@ -398,8 +408,13 @@ the build if a curation tool is ever registered past it.
 are the endpoints on this server that check a credential, which makes each a
 guessing oracle with our address as the origin. All four pass two limiters:
 
-- **requests per address** (`RATE_LIMIT_RPM`), the ordinary public-surface bound;
-- **distinct logins per address** (`AUTH_CREDENTIAL_LIMIT`) — the guessing guard.
+- **requests per address**: the tighter public-surface bound `API_RATE_LIMIT_RPM`
+  (`/auth*` and the consent step `POST /oauth/authorize`; the connector's other
+  OAuth steps — discovery, registration, token — use the MCP endpoint's
+  `RATE_LIMIT_RPM`);
+- **distinct logins per address** — the guessing guard: `AUTH_CREDENTIAL_LIMIT` for
+  `/auth/issue`, `/auth/revoke-all` and `POST /oauth/authorize`, and its own
+  `TICKET_CREDENTIAL_LIMIT` for `POST /auth/ticket` (§5c).
   It counts *credentials*, not requests, because a per-user client legitimately
   sends its header on every call. It runs after decoding (so only logins we would
   really try upstream count) and before the upstream call (so a guesser never
@@ -457,7 +472,7 @@ credential.)
 
 | Variable | Effect |
 |---|---|
-| `AUTH_PRIVATE_KEY` | PKCS#8 PEM. **Setting it is all it takes** to enable personal logins and the whole OAuth surface. Unset ⇒ `/auth*` and `/oauth/*` answer 404 and a Bearer is refused. |
+| `AUTH_PRIVATE_KEY` | PKCS#8 PEM. **Setting it is all it takes** to enable personal logins and the whole OAuth surface. `auto` makes the server generate the key on first start and keep it beside the registry (`<registry dir>/auth-private-key.pem`, never replaced once it exists). A PEM flattened by a single-line `.env` editor (spaces or literal `\n` for line breaks, base64 of the whole file, or the bare base64 body) is rebuilt (`src/auth/key-material.ts`). Unset ⇒ `/auth*` and `/oauth/*` answer 404 and a Bearer is refused. |
 | `AUTH_PRIVATE_KEY_PREVIOUS` | Rotation window — tried after the current key, so blocks issued under the old one keep working. |
 | `AUTH_REGISTRY_PATH` | The allow-list file. Must point **into a writable volume**; anywhere else and the feature stays off with the reason in the log. Default `/data/access-registry.json`. |
 | `PUBLIC_BASE_URL` | This deployment's public origin. It is the issuer, so whoever sets it decides where a login happens — derived from the `Host` header it would be the *caller*. Consulted from the header only under `TRUST_PROXY`. Without a resolvable issuer, OAuth is off. |

@@ -11,7 +11,8 @@
  *
  * `--env-file-if-exists=.env` mirrors the dev/start scripts: the service
  * credential and the repository URL come from the same file the server reads.
- * The staging-only rule is enforced in the test file itself, not here — it must
+ * The test-instances-only rule (`LIVE_HOSTS` in `tests/live/guard.ts`) is
+ * enforced in the test files themselves, not here — it must
  * hold however the file is executed.
  */
 

@@ -14,8 +14,9 @@ import {
   MDS_ID,
   appendPropertyFilter,
   buildTopicPageUrl,
-  getChildCollections,
+  getChildCollectionsResult,
   getNodeMetadata,
+  readNodeMetadata,
   getTopLevelCollections,
   stripStoreRef,
 } from '../repo/repo-api.js';
@@ -100,8 +101,11 @@ export async function searchPageVariants(
 export async function searchTopicPageCollections(query: string, maxItems = 10): Promise<EduNode[]> {
   const q = query.trim();
   if (!q) return [];
-  const portals = (await getTopLevelCollections(100)).nodes;
-  return portals
+  // An unread listing THROWS: every caller degrades per leg and names the leg,
+  // which an empty list returned here would make impossible.
+  const listing = await getTopLevelCollections(100);
+  if (!listing.reachable) throw new Error(listing.detail ?? 'getTopLevelCollections failed: 0 unread');
+  return listing.nodes
     .filter(n => n.properties?.['ccm:page_config_ref']?.[0] && nodeMatchesText(n, q))
     .slice(0, maxItems);
 }
@@ -204,8 +208,16 @@ export async function getCollectionThemePages(
 ): Promise<ThemePageInfo[]> {
   // Only the owner fields are read below, and this runs once per candidate on
   // the Mode-B hot path — no reason to pull the full `-all-` projection.
-  const node = await getNodeMetadata(collectionId, OWNER_PROPS);
-  if (!node) return [];
+  //
+  // A collection that is not there (404), or an answer without a node, owns no
+  // page. A refused or failed read (any other non-OK status, an unparseable
+  // body) THROWS: "no Themenseite" is a statement about the collection, and
+  // such a read learned nothing about it.
+  const { node, status } = await readNodeMetadata(collectionId, OWNER_PROPS);
+  if (!node) {
+    if (status === 404 || (status >= 200 && status < 300)) return [];
+    throw new Error(`getCollectionThemePages failed: ${status} metadata unread`);
+  }
 
   const props = node.properties ?? {};
   const pageConfigRef = props['ccm:page_config_ref']?.[0];
@@ -219,7 +231,9 @@ export async function getCollectionThemePages(
   // instead — the previous behaviour — hit WIDGET_* nodes without variant
   // metadata (wrong variantId, targetGroup "nicht gesetzt"). Reading one
   // level also drops the per-child fan-out (one upstream call instead of N).
-  const configChildren = await getChildCollections(configId, 50, 0, TOPIC_PAGE_PROPS);
+  const listing = await getChildCollectionsResult(configId, 50, 0, TOPIC_PAGE_PROPS);
+  if (!listing.reachable) throw new Error(listing.detail ?? 'getCollectionThemePages failed: 0 variants unread');
+  const configChildren = listing.nodes;
   const collectionName = props['cclom:title']?.[0] || props['cm:name']?.[0] || node.name || '';
   const topicPageUrl = buildTopicPageUrl(collectionId, pageConfigRef) ?? '';
 

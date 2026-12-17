@@ -62,8 +62,30 @@ export function termMatches(term: string, text: string): boolean {
  * ("PAGE_VARIANT_<uuid>") while the readable title lives in cm:title.
  */
 export function nodeTitle(node: EduNode): string {
-  const p = node.properties ?? {};
-  return p['cclom:title']?.[0] || p['cm:title']?.[0] || p['cm:name']?.[0] || node.name || node.title || '';
+  return titleFromProperties(node.properties) || node.name || node.title || '';
+}
+
+type Properties = Record<string, string[]> | undefined;
+
+/**
+ * The canonical chain on a bare property bag — for code that holds a record's
+ * properties and not the node (change sets, previews). '' when none is set.
+ * `nodeTitle` is this chain plus the node's own name fields: one order, one place.
+ */
+export function titleFromProperties(properties: Properties): string {
+  const p = properties ?? {};
+  return p['cclom:title']?.[0] || p['cm:title']?.[0] || p['cm:name']?.[0] || '';
+}
+
+/**
+ * A COLLECTION's title: `cm:title` first. That is the property the collection
+ * endpoint writes, so it is the one that is current; a `cclom:title` beside it
+ * can be a leftover. For a record it is the other way round, which is why
+ * there are two chains and not one.
+ */
+export function collectionTitleFromProperties(properties: Properties): string {
+  const p = properties ?? {};
+  return p['cm:title']?.[0] || p['cclom:title']?.[0] || p['cm:name']?.[0] || '';
 }
 
 /**

@@ -163,8 +163,30 @@ function entriesOf(vocab: VocabKey): VocabEntry[] {
   return table;
 }
 
+/** How a value resolved — the caller decides what an uncertain match may do. */
+export type VocabMatchKind = 'exact' | 'alias' | 'fuzzy';
+
 /** Resolve a label or URI to a full URI. Returns null if nothing matches. */
 export function resolveVocab(input: string, vocab: VocabKey): string | null {
+  return resolveVocabMatch(input, vocab)?.value ?? null;
+}
+
+/**
+ * The same resolution, saying HOW it matched: `exact` (a URI, the repository's
+ * own key, or the entry's main label), `alias` (another listed spelling) or
+ * `fuzzy` (a substring guess). One function, so a search and a write can never
+ * disagree about what a value means; they differ only in what they do with
+ * `fuzzy` — a filter that matches nothing is harmless, a write that stores the
+ * wrong entry is not.
+ *
+ * Licences never resolve fuzzily: their labels nest ("CC BY" inside
+ * "CC BY-SA"), so a substring guess names a different licence than the caller
+ * meant.
+ */
+export function resolveVocabMatch(
+  input: string,
+  vocab: VocabKey,
+): { value: string; match: VocabMatchKind } | null {
   if (!input?.trim()) return null;
   const trimmed = input.trim();
 
@@ -172,7 +194,7 @@ export function resolveVocab(input: string, vocab: VocabKey): string | null {
   // "http" is a typo, and passing it through as a filter value produced a
   // guaranteed empty result with no "did you mean" hint — a non-null return
   // means "resolved" to every caller.
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return { value: trimmed, match: 'exact' };
 
   const lower = trimmed.toLowerCase();
   const entries = entriesOf(vocab);
@@ -182,12 +204,17 @@ export function resolveVocab(input: string, vocab: VocabKey): string | null {
   //    repository value" — what every filter description promises — would hold
   //    for every vocabulary except that one.
   for (const entry of entries) {
-    if (entry.id.toLowerCase() === lower) return entry.id;
+    if (entry.id.toLowerCase() === lower) return { value: entry.id, match: 'exact' };
   }
-  if (vocab === 'license') return resolveLicenseKey(trimmed, entries);
-  // 1) Exact label/alias match wins — precise and order-independent.
+  if (vocab === 'license') {
+    const key = resolveLicenseKey(trimmed, entries);
+    return key ? { value: key, match: 'exact' } : null;
+  }
+  // 1) Exact label/alias match wins — precise and order-independent. The first
+  //    label is the entry's name, every further one an alias.
   for (const entry of entries) {
-    if (entry.labels.some(l => l.toLowerCase() === lower)) return entry.id;
+    const at = entry.labels.findIndex(l => l.toLowerCase() === lower);
+    if (at >= 0) return { value: entry.id, match: at === 0 ? 'exact' : 'alias' };
   }
   // 2) Fuzzy fallback, but ONLY between tokens of length >= 4 on both sides.
   //    The old unbounded bidirectional `includes` mis-resolved short inputs
@@ -200,7 +227,7 @@ export function resolveVocab(input: string, vocab: VocabKey): string | null {
       if (ll.length < 4 || lower.length < 4) return false;
       return ll.includes(lower) || lower.includes(ll);
     })) {
-      return entry.id;
+      return { value: entry.id, match: 'fuzzy' };
     }
   }
   return null;

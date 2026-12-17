@@ -62,7 +62,8 @@ test('a failed first page is unreachable, not an empty top level', async () => {
   const mock = installFetchMock(() => ({ status: 503, json: {} }));
   try {
     const r = await getTopLevelCollections(50);
-    assert.deepEqual(r, { nodes: [], reachable: false });
+    assert.deepEqual({ ...r, detail: undefined }, { nodes: [], reachable: false, status: 503, detail: undefined });
+    assert.match(r.detail ?? '', /^getLevel0Collections failed: 503\b/, 'the detail a thrower needs: status in the failure format');
   } finally {
     mock.restore();
   }

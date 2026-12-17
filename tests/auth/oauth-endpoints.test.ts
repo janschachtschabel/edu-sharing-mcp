@@ -181,6 +181,9 @@ test('the discovery paths are rate-limited like the rest of the public surface',
   await handleOAuthEndpoint(req('GET', ALL[0]!), second, deps({ connectorRateLimiter }));
   assert.equal(second.out.status, 429);
   assert.equal(second.out.headers['Retry-After'], '60');
+  const body = second.json()!;
+  assert.deepEqual([body['code'], body['retryAfter']], ['rate_limited', 60]);
+  assert.match(String(body['error']), /60 Sekunden/, 'a person reads the wait in words');
 });
 
 // ── registration (P2/T2.2) ─────────────────────────────────────────────────

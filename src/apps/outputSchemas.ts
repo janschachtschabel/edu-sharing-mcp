@@ -10,6 +10,18 @@
  */
 
 import { z } from 'zod';
+import { PART_CODES } from '../services/failure-code.js';
+
+/**
+ * The parts of an answer that did not come back (`MissingPart`,
+ * `services/failure-code.ts`). Declared once: zod strips undeclared keys, and a
+ * copy per schema is where `retryAfter` goes missing.
+ */
+export const missingSchema = z.array(z.object({
+  part: z.string(),
+  code: z.enum(PART_CODES),
+  retryAfter: z.number().optional(),
+}));
 
 /** Mirrors `FormattedNode` (formatter.ts). Optional fields stay optional. */
 export const formattedNodeSchema = z.object({
@@ -51,6 +63,9 @@ export const formattedNodeSchema = z.object({
   // The signal that replaced the inline text on search hits (2026-08-20) —
   // undeclared, zod would strip it from structuredContent with nothing failing.
   hasCompendium: z.literal(true).optional(),
+  // A text may sit in the content store (aspect present, no ordinary-property
+  // text) — declared for the same reason as `hasCompendium`.
+  compendiumPossible: z.literal(true).optional(),
   // Declared, not inferred: zod strips unknown keys, so a field missing here
   // disappears from structuredContent with nothing failing anywhere.
   skillRegistry: z.object({
@@ -74,6 +89,8 @@ export const nodeListSchema = z.object({
    * half is `derivedResourceTypeNotice`.
    */
   derivedResourceType: z.string().optional(),
+  /** Parts of the answer that could not be read — see `missingSchema`. */
+  missing: missingSchema.optional(),
 });
 
 /** Mirrors `ResolvedSwimlane` (services/topic-page.ts). */
@@ -97,6 +114,8 @@ export const swimlanePayloadSchema = z.object({
   swimlanes: z.array(resolvedSwimlaneSchema),
   /** Only on an empty result: which of the five miss causes it was. */
   reason: z.string().optional(),
+  /** By query only: parts of the page search that did not answer — see `missingSchema`. */
+  missing: missingSchema.optional(),
 });
 
 /** Mirrors `ContentText` (services/content-text.ts) — get_content_text. */
@@ -134,6 +153,8 @@ export const contentTextSchema = z.object({
    * question that was asked unless the miss is named.
    */
   unmatchedTerms: z.array(z.string()).optional(),
+  /** Collections whose text could not be read — `compendiumText: null` there says nothing. */
+  missing: missingSchema.optional(),
 });
 
 /** Mirrors `UrlText` (services/url-text.ts). */
@@ -199,6 +220,8 @@ export const searchAllEnvelopeSchema = z.object({
     registryChecked: z.literal(true).optional(),
   }),
   wikipedia: wikiSummarySchema.optional(),
+  /** Buckets that did not answer — an empty bucket beside it is no finding. */
+  missing: missingSchema.optional(),
 });
 
 /**
@@ -289,3 +312,32 @@ export const fetchDocumentSchema = z.object({
  * carries, `previewUrl` (the preview image) and `downloadUrl` among them.
  */
 export const fetchDocumentRichSchema = fetchDocumentSchema.merge(nodeListSchema);
+
+/**
+ * The collection a `collection` NAME was resolved to (`tools/collections/collection-arg.ts`)
+ * — present only when a name was resolved, never when the caller gave the id.
+ * `path`: ancestor titles from the top level down, absent when unread.
+ */
+export const resolvedCollectionSchema = z.object({
+  nodeId: z.string(),
+  title: z.string(),
+  path: z.array(z.string()).optional(),
+  /** The title matched only in a different spelling (ä/ae, ß/ss, separators) — worth a check. */
+  matched: z.literal('loose').optional(),
+  /** The narrowing subject did not resolve (or cannot be filtered here) and narrowed nothing. */
+  unresolvedDiscipline: z.object({
+    value: z.string(), suggestions: z.array(z.string()).optional(), reason: z.literal('unsupported').optional(),
+  }).optional(),
+  /** Namesakes that carry no subject, beside the one taken for carrying the subject asked for. */
+  alsoFound: z.array(z.object({
+    nodeId: z.string(), title: z.string(), path: z.array(z.string()).optional(),
+    contentsCount: z.number().optional(), disciplineUnknown: z.literal(true).optional(),
+  })).optional(),
+  /** Only when `alsoFound` was cut: how many such namesakes there are. */
+  alsoFoundTotal: z.number().optional(),
+}).optional();
+
+/** `schema` with the `resolvedCollection` field a tool taking `collection` may add. */
+export function withResolvedCollection<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
+  return schema.extend({ resolvedCollection: resolvedCollectionSchema });
+}

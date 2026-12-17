@@ -126,7 +126,7 @@ async function runDeletion(params: Record<string, unknown>, spec: DeletionSpec) 
 
     const node = await getNodeMetadata(nodeId);
     if (!node) {
-      return errorText(`${spec.notFound} „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+      return errorText('not_found', `${spec.notFound} „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
     }
 
     // The id is used AS GIVEN, deliberately — this is the one write path that

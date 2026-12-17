@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { nodeMatchesCriteria, nodeMatchesText, nodeTitle } from '../../src/nodes/node-match.js';
+import { collectionTitleFromProperties, nodeMatchesCriteria, nodeMatchesText, nodeTitle, titleFromProperties } from '../../src/nodes/node-match.js';
 import { makeNode } from '../fetchMock.js';
 
 test('nodeMatchesText: matches a title that lives only in cm:title (audit #9)', () => {
@@ -75,4 +75,18 @@ test('a longer term still matches inside a German compound', () => {
 test('a query made only of stopwords matches nothing rather than everything', () => {
   const node = { properties: { 'cclom:title': ['Studien zu Medien'] } } as any;
   assert.equal(nodeMatchesText(node, 'die und der'), false);
+});
+
+test('titleFromProperties: record chain on a bare property bag', () => {
+  assert.equal(titleFromProperties({ 'cclom:title': ['A'], 'cm:title': ['B'] }), 'A');
+  assert.equal(titleFromProperties({ 'cclom:title': [], 'cm:title': ['B'], 'cm:name': ['n'] }), 'B');
+  assert.equal(titleFromProperties({ 'cm:name': ['n'] }), 'n');
+  assert.equal(titleFromProperties(undefined), '');
+});
+
+test('collectionTitleFromProperties: cm:title leads, a leftover cclom:title does not', () => {
+  assert.equal(collectionTitleFromProperties({ 'cclom:title': ['Old'], 'cm:title': ['Current'] }), 'Current');
+  assert.equal(collectionTitleFromProperties({ 'cclom:title': ['Only'], 'cm:name': ['n'] }), 'Only');
+  assert.equal(collectionTitleFromProperties({ 'cm:name': ['n'] }), 'n');
+  assert.equal(collectionTitleFromProperties(undefined), '');
 });

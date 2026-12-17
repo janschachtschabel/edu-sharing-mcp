@@ -67,3 +67,33 @@ test('search_collections: a collection reachable twice appears once (audit Q-2)'
     assert.equal(sc.total, 1, 'total counts unique collections');
   } finally { await client.close(); mock.restore(); }
 });
+
+test('search_collections: no match at all still answers JSON when JSON was asked for', async () => {
+  // The first block of a JSON answer is parsed by the caller; a prose sentence
+  // there fails exactly when nothing matched.
+  const mock = installFetchMock((url) => {
+    if (url.includes('/children')) return { json: { nodes: [makeNode('bio-parent', 'Biologie')] } };
+    return { json: { nodes: [] } };
+  });
+  const client = await connectedClient();
+  try {
+    const result = await client.callTool({ name: 'search_collections', arguments: { query: 'gibtsnicht', outputFormat: 'json' } });
+    const first = (result.content as Array<{ text: string }>)[0]!.text;
+    const parsed = JSON.parse(first) as { total: number; results: unknown[] };
+    assert.equal(parsed.total, 0);
+    assert.deepEqual(parsed.results, []);
+    assert.deepEqual(nodeListSchema.parse(result.structuredContent).results, []);
+  } finally { await client.close(); mock.restore(); }
+});
+
+test('search_collections: no match in markdown keeps the advice sentence', async () => {
+  const mock = installFetchMock((url) => {
+    if (url.includes('/children')) return { json: { nodes: [makeNode('bio-parent', 'Biologie')] } };
+    return { json: { nodes: [] } };
+  });
+  const client = await connectedClient();
+  try {
+    const result = await client.callTool({ name: 'search_collections', arguments: { query: 'gibtsnicht' } });
+    assert.match(toolText(result), /Keine Sammlungen gefunden für "gibtsnicht"/);
+  } finally { await client.close(); mock.restore(); }
+});

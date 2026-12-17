@@ -15,9 +15,9 @@
  * trusted the name in the block would be a denial of service against a stranger.
  */
 
+import { logAccount } from '../server/log-privacy.js';
 import { verifyBlockLogin, type VerifyDeps } from './access-verify.js';
 import { log } from '../server/logger.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 
 /**
  * How many accesses went. Deliberately no `label`: the only caller is a page on
@@ -51,7 +51,7 @@ export async function revokeAllForBlock(
 
   const revoked = await deps.support.registry.removeByLabel(payload.u);
   log.info('all access blocks revoked for an account', {
-    label: sanitizeText(payload.u),
+    label: logAccount(payload.u),
     revoked,
   });
   return { ok: true, revoked };

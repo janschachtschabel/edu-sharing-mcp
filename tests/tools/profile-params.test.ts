@@ -194,5 +194,5 @@ test('the content-type examples are labels the active vocabulary holds', () => {
   const tools = JSON.parse(readFileSync(fixture, 'utf8')) as Array<{ name: string; inputSchema: { properties?: Record<string, { description?: string }> } }>;
   const text = tools.find(t => t.name === 'update_content')?.inputSchema.properties?.['contentType']?.description ?? '';
   // Stock edu-sharing has neither "Arbeitsblatt" nor "Video".
-  assert.equal(text, 'Inhaltstyp als Label, z. B. "Übung" oder "Abbildung".');
+  assert.ok(text.startsWith('Inhaltstyp als Label, z. B. "Übung" oder "Abbildung".'), text);
 });

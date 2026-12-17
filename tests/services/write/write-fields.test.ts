@@ -16,6 +16,7 @@ import {
   validateField,
   applyLicenceDefaults,
 } from '../../../src/services/write/fields.js';
+import { writableVocabularies } from '../../../src/profile/profile.js';
 import { wloTest } from '../../profile-scope.js';
 
 function ok(r: ReturnType<typeof validateField>): string[] {
@@ -50,7 +51,8 @@ wloTest('the allow-list holds exactly the 30 fields the design names', () => {
   // 0–5 too and stays read-only: 69 628 of its 69 688 values are `yes`/`no`, so
   // writing a star there would introduce a third spelling into the one field
   // that already has two.
-  assert.equal(Object.keys(WRITABLE_FIELDS).length, 30);
+  // 31 with the content-store twin of the collection text (`ccm:ai_compendium`).
+  assert.equal(Object.keys(WRITABLE_FIELDS).length, 31);
   for (const p of ['cclom:title', 'ccm:wwwurl', 'ccm:commonlicense_key', 'ccm:oeh_lrt']) {
     assert.ok(WRITABLE_FIELDS[p], `${p} is writable`);
   }
@@ -215,6 +217,7 @@ wloTest('a content type nobody can spell is rejected without inventing suggestio
   const reason = rejected(validateField('ccm:oeh_lrt', 'Zauberstab'));
   assert.match(reason, /Zauberstab/);
   assert.doesNotMatch(reason, /Meintest du/, 'no suggestion block when nothing is close');
+  assert.match(reason, /lookup_vocabulary mit vocabulary="lrt"/, 'and the next step is named');
 });
 
 wloTest('a content type shared by two concepts is refused with both named', () => {
@@ -241,10 +244,11 @@ wloTest('a mapped content type carries no note', () => {
   assert.equal(r.note, undefined);
 });
 
-wloTest('the compendium text takes the property route, everything else the MDS route', () => {
+wloTest('the compendium text takes the property route or the content route, everything else the MDS route', () => {
   assert.equal(WRITABLE_FIELDS['ccm:oeh_collection_compendium_text']?.route, 'property');
+  assert.equal(WRITABLE_FIELDS['ccm:ai_compendium']?.route, 'content');
   for (const [property, spec] of Object.entries(WRITABLE_FIELDS)) {
-    if (property === 'ccm:oeh_collection_compendium_text') continue;
+    if (property === 'ccm:oeh_collection_compendium_text' || property === 'ccm:ai_compendium') continue;
     assert.equal(spec.route, 'mds', `${property} goes through the MDS endpoint`);
   }
 });
@@ -426,4 +430,13 @@ wloTest('a caption can be written back exactly as a record rendered it', () => {
   // was refused for it, by the same sentence that had just printed it.
   assert.deepEqual(accepted('ccm:oeh_quality_currentness', '0-A veralteter Inhalt'), ['0']);
   assert.deepEqual(accepted('ccm:oeh_quality_currentness', ' 0-A veralteter Inhalt '), ['0']);
+});
+
+test('a refused vocabulary value with no near entry names lookup_vocabulary and the vocabulary to ask', () => {
+  const first = writableVocabularies()[0];
+  assert.ok(first, 'the profile writes at least one vocabulary field');
+  const reason = rejected(validateField(first.property, 'Zxqvbnmwy'));
+  assert.match(reason, /nicht vor\./);
+  assert.match(reason, /lookup_vocabulary mit vocabulary="\w+"/);
+  assert.doesNotMatch(reason, /Meintest du/);
 });

@@ -10,6 +10,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { PART_CODES } from '../../services/failure-code.js';
 
 import { registerMcpTool } from '../../apps/register.js';
 import { DESCRIPTIONS_ONLY_NOTE, nodeIdLine, oneLine } from '../../nodes/formatter.js';
@@ -18,7 +19,9 @@ import { COLLECTION_ORDERS } from '../../services/collection-position.js';
 import {
   getCollectionOverview, overviewParts, type CollectionOverview, type OverviewPart,
 } from '../../services/collection-overview.js';
-import { toolError } from '../shared.js';
+import { withResolvedCollection } from '../../apps/outputSchemas.js';
+import { codedErrorResult, toolError } from '../shared.js';
+import { collectionArgSchema, withCollectionByName } from './collection-arg.js';
 import { toolText } from '../tool-text.js';
 
 const MAX_CONTENTS = 50;
@@ -26,7 +29,7 @@ const MAX_SUBCOLLECTIONS = 100;
 
 const labelled = z.array(z.object({ label: z.string(), count: z.number() }));
 
-const PART_CODES = ['timeout', 'forbidden', 'not_found', 'upstream_busy', 'upstream_error', 'not_checked'] as const;
+const OVERVIEW_PART_CODES = [...PART_CODES, 'not_checked'] as const;
 
 /** The output schema for the parts this instance offers: a part it cannot serve has no field. */
 export function collectionOverviewSchema(parts: readonly OverviewPart[]) {
@@ -68,7 +71,9 @@ export function collectionOverviewSchema(parts: readonly OverviewPart[]) {
         originalId: z.string().optional(),
       })),
     }).optional(),
-    missing: z.array(z.object({ part: z.enum(parts as [OverviewPart, ...OverviewPart[]]), code: z.enum(PART_CODES) })),
+    missing: z.array(z.object({
+      part: z.enum(parts as [OverviewPart, ...OverviewPart[]]), code: z.enum(OVERVIEW_PART_CODES), retryAfter: z.number().optional(),
+    })),
   });
 }
 
@@ -95,8 +100,8 @@ export function registerCollectionOverviewTool(server: McpServer): void {
     description: toolText('get_collection_overview.description', {
       partsSentence: [partLabel('head'), ...parts.map(partLabel)].join(', '),
     }),
-    inputSchema: {
-      collectionId: z.string().min(1).max(200).describe(toolText('get_collection_overview.param.collectionId')),
+    ...collectionArgSchema({
+      collectionId: z.string().max(200).optional().describe(toolText('get_collection_overview.param.collectionId')),
       include: z.array(z.enum(parts as [OverviewPart, ...OverviewPart[]])).min(1).optional()
         .describe(toolText('get_collection_overview.param.include', { parts: parts.join(', ') })),
       maxContents: z.number().int().min(0).max(MAX_CONTENTS).optional().default(10)
@@ -104,10 +109,10 @@ export function registerCollectionOverviewTool(server: McpServer): void {
       maxSubcollections: z.number().int().min(0).max(MAX_SUBCOLLECTIONS).optional().default(30)
         .describe(toolText('get_collection_overview.param.maxSubcollections', { max: MAX_SUBCOLLECTIONS })),
       order: z.enum(COLLECTION_ORDERS).optional().default('title').describe(toolText('get_collection_overview.param.order')),
-    },
-    outputSchema: collectionOverviewSchema(parts),
+    }, 'discipline'),
+    outputSchema: withResolvedCollection(collectionOverviewSchema(parts)),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({ idParam: 'collectionId', disciplineParam: 'discipline', requireCollection: true }, async (params) => {
       const order = params.order ?? 'title';
       try {
         const result = await getCollectionOverview(String(params.collectionId).trim(), {
@@ -118,16 +123,13 @@ export function registerCollectionOverviewTool(server: McpServer): void {
         });
         if (!result.ok) {
           // A code, never the repository's text.
-          return {
-            content: [{ type: 'text' as const, text: `${result.error.message} (${result.error.code})` }],
-            isError: true,
-          };
+          return codedErrorResult(result.error.code, result.error.message);
         }
         return { content: [{ type: 'text' as const, text: render(result.overview, order) }], structuredContent: result.overview };
       } catch (err) {
         return toolError('Fehler bei der Sammlungsübersicht', err);
       }
-    },
+    }),
   });
 }
 

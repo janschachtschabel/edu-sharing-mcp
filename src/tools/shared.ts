@@ -18,6 +18,9 @@ import type { ContextInstruction } from '../services/skill-registry.js';
 import { capText } from '../text/text-cap.js';
 import { flattenText, sanitizeText } from '../text/text-sanitize.js';
 import { log } from '../server/logger.js';
+import { isAccident } from '../server/accident.js';
+import { failureFields, type ErrorCode } from '../services/failure-code.js';
+import { toolText } from './tool-text.js';
 // The title rule moved to a leaf module (topic-page-api/-structure and the write
 // service need it and must not import from tools/). Re-exported so the tools
 // keep one import site.
@@ -389,21 +392,72 @@ export function nodeLookupMiss(nodeId: string, status: number): string {
     + 'der Abruf ist fehlgeschlagen, über den Knoten selbst sagt das nichts.';
 }
 
-// ── Uniform tool error handling ──────────────────────────────────────────────
+// ── Parts that did not come back ─────────────────────────────────────────────
 
 /**
- * Build the standard error result for a failed tool call AND log it
- * server-side. Every tool's catch block was previously duplicating the
- * `err instanceof Error ? ...` extraction and returning it to the client
- * WITHOUT any server-side trace — so upstream failures were invisible in the
- * logs. This centralizes both: structured error log + the client-facing
- * `<context>: <detail>` message (behaviour-preserving for callers).
+ * The line a bundling answer adds when parts of it did not come back. Says
+ * WHICH and WHY, and that their absence is no finding — an empty list beside a
+ * failed read otherwise reads as "there is nothing".
  */
-export function toolError(
-  context: string,
-  err: unknown,
-): { content: { type: 'text'; text: string }[]; isError: true } {
+export function missingNotice(missing: ReadonlyArray<{ part: string; code: string }> | undefined): string {
+  if (!missing?.length) return '';
+  return toolText('missing.notice', { parts: missing.map(m => `${oneLine(m.part)} (${m.code})`).join(', ') });
+}
+
+// ── Uniform tool error handling ──────────────────────────────────────────────
+
+/** What every error answer of this server is: text for the model, a code for a program. */
+export type CodedErrorResult = {
+  content: { type: 'text'; text: string }[];
+  isError: true;
+  structuredContent: { error: { code: ErrorCode; message: string } & Record<string, unknown> };
+};
+
+/**
+ * The ONE shape of an error answer: the text the model reads, and
+ * `structuredContent.error {code, message, …extra}` for a program that decides
+ * by code (retry, wait, give up, look before repeating). `message` is the text.
+ *
+ * With `json` (a call that asked for `outputFormat: 'json'`) the first block is
+ * the JSON of `structuredContent`, as on a success: a client parsing block 0
+ * must not meet prose.
+ */
+export function codedErrorResult(
+  code: ErrorCode,
+  text: string,
+  extra: Record<string, unknown> = {},
+  opts: { json?: boolean } = {},
+): CodedErrorResult {
+  const structuredContent = { error: { code, message: text, ...extra } };
+  return {
+    content: [{ type: 'text' as const, text: opts.json ? JSON.stringify(structuredContent) : text }],
+    isError: true,
+    structuredContent,
+  };
+}
+
+/**
+ * The error answer for a failed tool call, logged server-side.
+ *
+ * The code comes from `failureFields` — the same rule the bundling answers use
+ * for `missing` — so a read timeout says `timeout` here too, and a busy
+ * repository carries `retryAfter`. Two kinds get a sentence of their own ahead
+ * of the upstream detail, because the detail alone (`ngsearch failed: 503`,
+ * "The operation was aborted") tells a reader nothing about what to do.
+ *
+ * An accident of ours (`isAccident`) is logged in full and answered without its
+ * text: "Cannot read properties of undefined" tells a caller nothing it can act
+ * on and tells a stranger how the code is laid out. Its own code, because
+ * `upstream_error` invites a retry against a repository that did nothing wrong.
+ */
+export function toolError(context: string, err: unknown, opts: { json?: boolean } = {}): CodedErrorResult {
   const detail = err instanceof Error ? err.message : String(err);
   log.error('tool error', { context, error: detail });
-  return { content: [{ type: 'text' as const, text: `${context}: ${detail}` }], isError: true };
+  if (isAccident(err)) return codedErrorResult('internal_error', `${context}: ${toolText('error.internal')}`, {}, opts);
+  const fields = failureFields(err);
+  const sentence = fields.code === 'upstream_busy'
+    ? toolText('error.upstream_busy', { retryAfter: fields.retryAfter ?? 0 })
+    : fields.code === 'timeout' ? toolText('error.timeout') : '';
+  const text = sentence ? `${context}: ${sentence} (${oneLine(detail)})` : `${context}: ${detail}`;
+  return codedErrorResult(fields.code, text, fields.retryAfter === undefined ? {} : { retryAfter: fields.retryAfter }, opts);
 }

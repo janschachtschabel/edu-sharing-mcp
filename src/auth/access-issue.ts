@@ -10,9 +10,9 @@
  * only what issuance adds: the registry entry.
  */
 
+import { logAccount } from '../server/log-privacy.js';
 import { verifyBlockLogin, type VerifyDeps } from './access-verify.js';
 import { log } from '../server/logger.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 
 export type IssueOutcome =
   | { ok: true; label: string; jti: string }
@@ -52,6 +52,6 @@ export async function issueAccessBlock(
     label: payload.u,
     iat: Math.floor(now / 1000),
   });
-  log.info('access block issued', { label: sanitizeText(payload.u) });
+  log.info('access block issued', { label: logAccount(payload.u) });
   return { ok: true, label: payload.u, jti: payload.jti };
 }

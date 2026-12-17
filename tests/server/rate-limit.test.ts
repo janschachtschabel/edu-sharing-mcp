@@ -140,3 +140,45 @@ test('distinct-credential limiter: what it retains is no plain hash of the crede
     assert.ok(!state.includes(plain.toString(encoding).slice(0, 12)), `a plain SHA-256 (${encoding}) is retained`);
   }
 });
+
+// ── IPv6 prefix keying ──────────────────────────────────────────────────────
+// A single IPv6 customer usually holds a whole /64; keyed per full address, one
+// client had ~2^64 independent budgets for both the request limiter and the
+// password-guessing guard. Ported from release/v1.8.0.
+
+test('clientKey: every address in one IPv6 /64 shares a bucket', () => {
+  assert.equal(clientKey(undefined, '2001:db8:aa:bb::1', false), clientKey(undefined, '2001:db8:aa:bb:ffff:1:2:3', false));
+  assert.equal(clientKey(undefined, '2001:db8:aa:bb::1', false), '2001:db8:aa:bb::/64');
+  assert.equal(clientKey(undefined, '2001:DB8:00aa:bb:1::', false), '2001:db8:aa:bb::/64', 'case and leading zeros do not make a new bucket');
+});
+
+test('clientKey: different /64s stay apart', () => {
+  assert.notEqual(clientKey(undefined, '2001:db8:aa:bb::1', false), clientKey(undefined, '2001:db8:aa:bc::1', false));
+});
+
+test('clientKey: IPv4 clients reported as mapped IPv6 keep their OWN address', () => {
+  // Node reports IPv4 peers on a dual-stack socket as ::ffff:a.b.c.d. A naive
+  // /64 cut would put EVERY IPv4 client into one shared bucket.
+  assert.equal(clientKey(undefined, '::ffff:203.0.113.7', false), '203.0.113.7');
+  assert.notEqual(clientKey(undefined, '::ffff:203.0.113.7', false), clientKey(undefined, '::ffff:203.0.113.8', false));
+});
+
+test('clientKey: plain IPv4, loopback and the proxy-appended hop are counted as before', () => {
+  assert.equal(clientKey(undefined, '203.0.113.7', false), '203.0.113.7');
+  assert.equal(clientKey(undefined, '::1', false), '::1');
+  assert.equal(clientKey('198.51.100.1, 2001:db8:1:2::9', '10.0.0.1', true), '2001:db8:1:2::/64');
+  assert.equal(clientKey('198.51.100.1, [2001:db8:1:2::9]', '10.0.0.1', true), '2001:db8:1:2::/64', 'a bracketed hop is the same address');
+  assert.equal(clientKey(undefined, undefined, false), 'unknown');
+  assert.equal(clientKey('not-an-address', '10.0.0.1', true), 'not-an-address', 'a word passes through unchanged');
+});
+
+test('clientKey: an address with a zone id never throws', () => {
+  // `isIP` accepts a zone id, colons included; cutting such a value to its /64
+  // without dropping the zone first computes a negative group count and throws
+  // — from a header anyone can send, and the handler then gives no answer.
+  for (const zoned of ['1:2:3:4:5:6:7:8%::x', '1:2:3:4:5:6:7:8%a:b:c', 'fe80::1%eth0']) {
+    assert.doesNotThrow(() => clientKey(zoned, undefined, true), `forwarded ${zoned}`);
+    assert.doesNotThrow(() => clientKey(undefined, zoned, false), `remote ${zoned}`);
+  }
+  assert.equal(clientKey(undefined, 'fe80::1%eth0', false), 'fe80:0:0:0::/64', 'the zone id is no part of the bucket');
+});

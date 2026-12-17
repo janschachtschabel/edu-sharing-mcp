@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createMcpServer } from './server.js';
 import { requireRepositoryUrl } from './repo/repo-config.js';
 import { requireProfile } from './profile/profile.js';
+import { logFlowConfig } from './services/bapi/jobs.js';
 import { applyProfileTexts } from './profile/profile-texts.js';
 import { startVocabularyDriftCheck } from './profile/profile-snapshot.js';
 import { verifyConfiguredCredential } from './auth/identity.js';
@@ -20,6 +21,7 @@ async function main(): Promise<void> {
   // instance's field names.
   requireRepositoryUrl();
   requireProfile();
+  logFlowConfig();
   // Before createMcpServer: the first tool text lookup seals the layers.
   applyProfileTexts();
   const server = createMcpServer();

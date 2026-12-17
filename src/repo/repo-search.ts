@@ -11,6 +11,7 @@ import { BASE_URL, DISPLAY_PROPS, MDS_ID, appendPropertyFilter } from './repo-co
 import { HEADERS, repoFetch, logUpstreamMiss } from './repo-fetch.js';
 import { readJson } from './read-json.js';
 import type { SearchCriterion, SearchResponse, EduNode } from './repo-types.js';
+import { upstreamErrorMessage } from './upstream-error.js';
 
 /**
  * POST /search/v1/queries/-home-/mds_oeh/ngsearch
@@ -81,7 +82,7 @@ export async function ngsearch(
   const body = JSON.stringify(payload);
 
   const res = await repoFetch(url, { method: 'POST', headers: HEADERS, body });
-  if (!res.ok) throw new Error(`ngsearch failed: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(upstreamErrorMessage('ngsearch', res));
 
   // Throws rather than degrading: search is the primary read of the call it
   // serves, and an empty result set would be read as "nothing matched".
@@ -108,6 +109,15 @@ export async function searchCollectionsByKeyword(
   maxItems = 10,
   props: string[] | undefined = DISPLAY_PROPS,
 ): Promise<EduNode[]> {
+  return (await searchCollectionsByKeywordResult(query, maxItems, props)).nodes;
+}
+
+/** The same search, reporting whether the index answered — an empty list from an outage is no finding. */
+export async function searchCollectionsByKeywordResult(
+  query: string,
+  maxItems = 10,
+  props: string[] | undefined = DISPLAY_PROPS,
+): Promise<{ nodes: EduNode[]; ok: boolean }> {
   const params = new URLSearchParams({
     contentType: 'COLLECTIONS',
     maxItems: String(maxItems),
@@ -117,9 +127,9 @@ export async function searchCollectionsByKeyword(
   const url = `${BASE_URL}/search/v1/queries/-home-/${MDS_ID}/collections?${params}`;
   const body = JSON.stringify({ criteria: [{ property: 'ngsearchword', values: [query] }] });
   const res = await repoFetch(url, { method: 'POST', headers: HEADERS, body });
-  if (!res.ok) { logUpstreamMiss('searchCollectionsByKeyword', res); return []; }
+  if (!res.ok) { logUpstreamMiss('searchCollectionsByKeyword', res); return { nodes: [], ok: false }; }
   const data = await readJson<{ nodes?: EduNode[] }>(res, 'searchCollectionsByKeyword');
-  return data?.nodes ?? [];
+  return data ? { nodes: data.nodes ?? [], ok: true } : { nodes: [], ok: false };
 }
 
 /**
@@ -152,8 +162,13 @@ export async function searchCollectionsByKeyword(
  * it is one leg of a search that must still answer when the other one works.
  */
 export async function searchCollectionsByName(query: string, maxItems = 10): Promise<EduNode[]> {
+  return (await searchCollectionsByNameResult(query, maxItems)).nodes;
+}
+
+/** The same search, reporting whether the endpoint answered — an empty list from an outage is no finding. */
+export async function searchCollectionsByNameResult(query: string, maxItems = 10): Promise<{ nodes: EduNode[]; ok: boolean }> {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { nodes: [], ok: true };
   const params = new URLSearchParams({
     query: q,
     maxItems: String(maxItems),
@@ -161,7 +176,7 @@ export async function searchCollectionsByName(query: string, maxItems = 10): Pro
   });
   const url = `${BASE_URL}/collection/v1/collections/-home-/search?${params}`;
   const res = await repoFetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) { logUpstreamMiss('searchCollectionsByName', res); return []; }
+  if (!res.ok) { logUpstreamMiss('searchCollectionsByName', res); return { nodes: [], ok: false }; }
   const data = await readJson<{ collections?: EduNode[] }>(res, 'searchCollectionsByName');
-  return data?.collections ?? [];
+  return data ? { nodes: data.collections ?? [], ok: true } : { nodes: [], ok: false };
 }

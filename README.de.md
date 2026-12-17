@@ -7,14 +7,15 @@ KI-Agenten das **Suchen und Abrufen offener Bildungsressourcen (OER)** aus
 [WirLernenOnline (WLO)](https://wirlernenonline.de) über die öffentliche
 edu-sharing-REST-API ermöglicht.
 
-Er stellt **32 lesende Werkzeuge** bereit (alle immer; `get_url_text` lässt sich per `DISABLE_UNSAFE_TOOLS` entfernen) für Volltextsuche, Sammlungs-/Themenseiten-
+Er stellt **33 lesende Werkzeuge** unter dem WLO-Profil bereit (26 auf einer Standard-Instanz `edu-sharing-default`: Werkzeuge, die Skills, Sammlungstexte, Anbieter, Textextraktion, URL-Suche oder Wikipedia brauchen, werden nur registriert, wo die Instanz sie bedienen kann; `get_url_text` lässt sich per `DISABLE_UNSAFE_TOOLS` entfernen) für Volltextsuche, Sammlungs-/Themenseiten-
 Navigation, Metadaten-Abfrage und Vokabular-Auflösung bereit — allesamt gegen die
 anonyme, nur lesende öffentliche API. Ohne Anmeldung ist das die ganze
 Oberfläche: keine Authentifizierung, keine Schreibzugriffe.
 
-Dazu kommen **vierzehn kuratierende Werkzeuge** (Anlegen, Bearbeiten,
-Einreichen, Sammlungen, Kompendialtexte, Metadaten-Vorschläge, welche Variante
-eine Themenseite rendert, Löschen). Sie
+Dazu kommen **23 kuratierende Werkzeuge** (22 auf einer Standard-Instanz; Anlegen, Bearbeiten,
+Einreichen, Volltexte, Sammlungen, Kompendialtexte, Metadaten-Vorschläge, welche Variante
+eine Themenseite rendert, Löschen) und, wenn `BAPI_FLOWS` gesetzt ist, vier Flow-Werkzeuge
+(`list_flows`, `flow_status`, `cancel_flow`, `start_flow`). Die kuratierenden Werkzeuge
 werden für alle Aufrufenden *gelistet* — nur so erfährt ein Client, dass sich
 eine Anmeldung lohnt — und **verweigern ohne sie**: die Antwort trägt die
 Aufforderung, mit der der Client die Anmeldung startet. Jede Änderung wird vorher
@@ -60,23 +61,24 @@ mit Themenseite. `search_collections` findet alle,
 `search_topic_pages` die Teilmenge mit kuratierter Seite.
 
 Alles, was der Server zurückgibt, sind öffentliche OER-Metadaten; der Server ist
-ein schlanker, zustandsloser Proxy vor edu-sharing.
+ein schlanker Proxy vor edu-sharing ohne eigene Datenbank. Er hält nur Zustand im
+Speicher (Skill-Registry-Cache, Bestätigungs-Token, Batch-Pläne) und die
+Zugangs-Registry-Datei.
 
 ## Funktionen
 
-- **32 lesende MCP-Tools** — Inhaltssuche, Sammlungssuche, kombinierte Suche,
+- **33 lesende MCP-Tools** unter dem WLO-Profil, 26 auf Standard-edu-sharing (nach Fähigkeit registriert) — Inhaltssuche, Sammlungssuche, kombinierte Suche,
   Themenseiten und deren Swimlane-Inhalte, Fachportale, Baum-Navigation,
   Node-Details (einzeln & im Bulk), Vokabular-Abfrage, Anbieter-Abfrage,
   Health-Check, Wikipedia (Anriss oder GANZER Artikel per `fullText`), voller Kompendiumstext, Volltext
   eines Materials, Suche innerhalb einer Sammlung, verwandte Inhalte,
   Sammlungsstatistik, Node-Breadcrumb, Sammlungs-Zugehörigkeit eines Materials,
   Anmeldestatus, **WLO-Skill-Suche und Skill-Abruf** sowie die
-  ChatGPT-`search`/`fetch`-Knowledge-Tools. Alle sind immer da;
-  `SKILL_TOOL_MODE=one-tool` ersetzt `search_skill` durch
+  ChatGPT-`search`/`fetch`-Knowledge-Tools. `SKILL_TOOL_MODE=one-tool` ersetzt `search_skill` durch
   `get_skill_for_task` — `get_skill` bleibt in jedem Modus. Dazu kommt
   `get_url_text` (Text einer beliebigen Web-Adresse), das als **unsicher**
   deklariert und über `DISABLE_UNSAFE_TOOLS` abschaltbar ist.
-- **14 kuratierende MCP-Tools** — für ALLE sichtbar, aber nur mit Anmeldung benutzbar (sie verweigern beim Aufruf und fordern die Anmeldung an): Datensätze
+- **23 kuratierende MCP-Tools** — für ALLE sichtbar, aber nur mit Anmeldung benutzbar (sie verweigern beim Aufruf und fordern die Anmeldung an): Datensätze
   anlegen, ändern, einreichen und löschen; Sammlungen anlegen, umbenennen,
   befüllen, leeren und löschen; Kompendialtexte schreiben; Metadaten
   vorschlagen, auflisten und entscheiden. Jede Änderung läuft über eine
@@ -85,7 +87,7 @@ ein schlanker, zustandsloser Proxy vor edu-sharing.
 - **OpenAI-Apps-SDK-Unterstützung** — Anzeige-Tools liefern `structuredContent`
   (Tool-`outputSchema`) mit read-only-`annotations`, der Server annonciert
   werkzeugübergreifende `instructions`, und **vier inline gebündelte
-  `ui://`-Widgets bedienen zehn Tools** (Suchergebnisse — geteilt von jedem
+  `ui://`-Widgets bedienen dreizehn Tools** (`search_content` und die übrigen Trefferlisten-Werkzeuge, dazu `search`/`fetch` unter `SEARCH_OUTPUT_MODE=rich`) (Suchergebnisse — geteilt von jedem
   Werkzeug, das eine Trefferliste liefert, mit Detailansicht im Widget,
   Kachelauswahl und Folgeaktionen je Kachel; Themenseiten-Swimlanes unter einem
   Titel/Beschreibungs-Kopf, jede Karte aufklappbar; ein interaktiver
@@ -190,18 +192,24 @@ hinaus meist setzt, hängt davon ab, wie der Server läuft:
 | `MDS_ID` | aus dem Profil (`-default-`; `mds_oeh` bei `wlo`) | alle | Metadatensatz, an den die Such-Endpunkte gerichtet werden. Ein Standard-edu-sharing kennt `mds_oeh` nicht und antwortet mit 400 — dort `-default-` setzen. Nur Buchstaben, Ziffern, `_`, `.` und `-`. |
 | `DERIVE_RESOURCE_TYPE` | an bei `mds_oeh`, sonst aus | alle | Ob ein Medienwort in der Anfrage (Video, Arbeitsblatt, …) zu einem Inhaltstyp-Filter auf `ccm:oeh_lrt_aggregated` wird. Dieses Kriterium kennt nur der OEH-Metadatensatz; anderswo antwortet das Repository mit 400 und die ganze Suche scheitert. `1/true/yes/on` oder `0/false/no/off`. |
 | `COLLECTION_TYPE` | `EDITORIAL` bei `mds_oeh`, sonst `default` | alle | Sammlungstyp für `create_collection` und `rename_collection`. Buchstaben, Ziffern und `_`. |
-| `DISABLED_TOOLS` | _(nicht gesetzt)_ | alle | Tools, die der Server gar nicht erst anbietet. Kommagetrennte Namen; ein Eintrag mit `*` am Ende ist ein Präfix (`delete_*` entfernt beide Lösch-Werkzeuge). Werkzeuge, deren Fähigkeit die Instanz nicht hat, fehlen ohnehin. Beispiel: `DISABLED_TOOLS=delete_*,get_wikipedia_summary`. |
+| `DISABLED_TOOLS` | _(nicht gesetzt)_ | alle | Tools, die der Server gar nicht erst anbietet. Kommagetrennte Namen; ein Eintrag mit `*` am Ende ist ein Präfix (`delete_*` entfernt alle vier Lösch-Werkzeuge: `delete_content`, `delete_collection`, `delete_collections`, `delete_own_content`). Werkzeuge, deren Fähigkeit die Instanz nicht hat, fehlen ohnehin. Beispiel: `DISABLED_TOOLS=delete_*,get_wikipedia_summary`. |
 | `MCP_SERVER_NAME` | `edu-sharing-mcp` | alle | Name, den der Server im MCP-Handshake, in `/health` und in jeder Logzeile meldet. Eine WLO-Instanz setzt `wlo-mcp`. Buchstaben, Ziffern, `.`, `_` und `-`, höchstens 64 Zeichen; anderes fällt auf die Vorgabe zurück. |
+| `REPOSITORY_NAME` | `edu-sharing` | alle | Name des Repositorys, wie Menschen es nennen. Steht in den Server-Instruktionen („This server gives access to <Name>, an edu-sharing repository …“), in der Statuszeile der Suche und in den Anmeldemeldungen. Buchstaben, Ziffern, Leerzeichen und `. , ' & ( ) _ -`, höchstens 60 Zeichen; anderes fällt auf die Vorgabe zurück. Eine WLO-Instanz setzt `WirLernenOnline`. |
+| `REPOSITORY_ALIASES` | _(nicht gesetzt)_ | alle | Weitere Namen, unter denen Nutzer dasselbe Repository kennen, durch Komma getrennt, höchstens 5 (gleiche Zeichenregeln wie `REPOSITORY_NAME`; ungültige Einträge und Wiederholungen des Namens entfallen). Die Server-Instruktionen sagen dem Modell, dass alle diese Namen diesen Server meinen. Eine WLO-Instanz setzt `WLO,openeduhub`. |
 | `ROOT_COLLECTION_ID` | nicht gesetzt | alle | Sammlung, deren Kinder die oberste Ebene bilden (Start von `search_collections` ohne `parentNodeId`, Fachauflösung in `browse_collection_tree`, Themenseiten-Teil von `search_all`). Ohne Wert gelten die öffentlichen Level-0-Sammlungen des Repositorys (Collection-API, `scope=EDU_ALL`). **WLO muss sie setzen**: `5e40e372-735c-4b17-bbf7-e827a5702b57` (Prod und Staging), weil die Fachportale unter einer Sammlung liegen und die Level-0-Liste eine andere Menge ist. An das Repository gebunden. |
 | `SKILLS_COLLECTION_ID` | _(nicht gesetzt)_ | alle | nodeId der WLO-Sammlung mit den Launcher-**Skills** (hochgeladene Markdown-Dateien). Wenn gesetzt, nutzt `GET /api/collection` ohne `nodeId` diese als Default, und `search_skill` grenzt auf diesen Teilbaum ein. Nicht gesetzt → Aufrufer geben `?nodeId=` explizit an. |
-| `SKILL_TOOL_MODE` | _(nicht gesetzt)_ | alle | `one-tool` ersetzt `search_skill` durch `get_skill_for_task`, das in einem Aufruf auswählt und lädt — die Zahl bleibt 42, und `get_skill` bleibt in jedem Modus: Registry und Sammlungstreffer geben nodeIds aus, die nur es laden kann. Weniger Roundtrips, weniger Kontrolle über die Auswahl. Jeder andere Wert lässt die Suche stehen. |
+| `SKILL_TOOL_MODE` | _(nicht gesetzt)_ | alle | `one-tool` ersetzt `search_skill` durch `get_skill_for_task`, das in einem Aufruf auswählt und lädt — die Werkzeugzahl ändert sich nicht (56 unter WLO, 48 auf Standard), und `get_skill` bleibt in jedem Modus: Registry und Sammlungstreffer geben nodeIds aus, die nur es laden kann. Weniger Roundtrips, weniger Kontrolle über die Auswahl. Jeder andere Wert lässt die Suche stehen. |
+| `DISABLE_SKILL_SEARCH` | _(nicht gesetzt)_ | alle | `1`/`true`/`yes`/`on` entfernt `search_skill`, die repository-weite Skill-Suche, für ein Deployment, das Skills über die Sammlung findet, die sie freigibt. `get_skill` und `get_skill_registry` bleiben in jedem Fall. Ohne Wirkung bei `SKILL_TOOL_MODE=one-tool`, wo `get_skill_for_task` der einzige Weg ist, einen Skill zu finden. Alles andere (auch `false`) lässt die Suche an. |
+| `SEARCH_OUTPUT_MODE` | `lean` | alle | `rich` lässt die ChatGPT-Knowledge-Werkzeuge `search` und `fetch` mit den Töpfen von `search_all` bzw. dem vollständigen Datensatz (Vorschaubild, Download-Link) samt Widgets antworten, statt in der schlanken Form `{id,title,url}` / `{id,title,text,url,metadata}`. Der Schalter wirkt auf beide zugleich, weil `search` → `fetch` ein Ablauf ist. Kostet Tokens (ein Mehrfaches an Text je Suche); ob ein Connector Zusatzfelder neben `results` akzeptiert, ist ungemessen — nach dem Einschalten einen Deep-Research-Prompt prüfen, der Rückweg ist diese Variable. |
 | `SKILL_CACHE` | _an_ | alle | Hält den Katalog freigegebener Skills je Sammlung im Hintergrund warm, damit ein Sammlungs-Ergebnis ihn für **0** Zusatzabrufe mitbringt. Auf `off` (oder `0`/`false`/`no`) gesetzt, entfällt die Hintergrundarbeit **und** der Live-Rückfall je Anfrage — die Ausgabe trägt dann wieder den kostenlosen Hinweis auf `get_skill_registry`. Siehe [Der Skill-Registry-Cache](#der-skill-registry-cache). |
 | `SKILL_CACHE_REFRESH_MS` | `300000` | alle | Wie oft der Hintergrund-Takt die Warteschlange abarbeitet und abgelaufene Einträge erneuert. Begrenzt auf 60 000 – 3 600 000. |
 | `SKILL_CACHE_TTL_MS` | `600000` | alle | Wie lange eine gemerkte Antwort gilt, bevor sie neu geprüft wird. Nie kleiner als das Takt-Intervall. Eine vor zwei Minuten angelegte Registry erscheint also verzögert — `get_skill_registry` und `includeSkillRegistry: true` lesen live und kennen sie sofort. |
 | `POOL_SIZE` | `25` | alle | Größe des Kandidaten-Pools **pro Suchvariante** für das Reranking (`enhancedSearch`) — **nicht** die Anzahl der zurückgegebenen Treffer (das ist `maxResults`). Kleiner = schneller/kleinere Abrufe bei minimal geringerer Recall-Quote. |
-| `FETCH_TIMEOUT_MS` | `20000` | alle | Timeout pro Anfrage (ms) für jeden Upstream-edu-sharing-Aufruf. Verhindert, dass ein hängender Backend-Socket einen Tool-Aufruf blockiert. Aus Messung abgeleitet (Staging, 2026-08-02): Anlegen eines Datensatzes 4,2–8,0 s, jeder andere Aufruf unter 2,5 s. |
+| `FETCH_TIMEOUT_MS` | `20000` | alle | Timeout pro Anfrage (ms) für jeden Upstream-edu-sharing-Aufruf. Verhindert, dass ein hängender Backend-Socket einen Tool-Aufruf blockiert. Aus Messung abgeleitet (Staging, 2026-08-02): Anlegen eines Datensatzes ohne URL 4,2–8,0 s, jeder andere Aufruf unter 2,5 s. Ein Anlegen oder Ändern mit `ccm:wwwurl` bekommt ein eigenes 60-s-Budget (`WWWURL_WRITE_TIMEOUT_MS`), weil das Repository die Seite rendert; die Einstellung des Betreibers wird nie unterschritten. |
 | `SERVICE_USER` / `SERVICE_PASSWORD` | _(nicht gesetzt)_ | alle | Optionales Dienstkonto. Nicht gesetzt (Standard) → der Server liest **anonym**, nur öffentliche Inhalte, exakt wie bisher. Beide gesetzt → jeder Aufruf meldet sich per HTTP Basic mit diesem einen Konto an, **alle** Nutzenden dieses MCP sehen also dieselben erweiterten Inhalte. Dafür ein eigens angelegtes, schreibgeschütztes Konto verwenden: was es sieht, sieht jede:r, und im edu-sharing-Protokoll steht das Dienstkonto statt der Person. Eine halbe Angabe gilt als keine. **Falsche Zugangsdaten schalten nicht auf „nur öffentlich“ zurück** — das Repository antwortet mit `401` (gemessen gegen die Produktion am 2026-07-31, auf dem Identitäts- wie auf dem Such-Endpunkt), damit schlägt jede Abfrage fehl und der Server liefert gar nichts. Wer anonym lesen will, lässt beide Variablen weg. Mit dem Werkzeug `auth_status` prüfen: `mode: "service"` zusammen mit `authenticated: false` heißt, die Zugangsdaten werden abgelehnt. HTTP Basic, weil es neben dem Session-Cookie das einzige Schema ist, das die edu-sharing-OpenAPI deklariert. **Geltungsbereich:** Das Dienstkonto gilt nur für den MCP-Endpunkt. Die öffentliche REST-Schnittstelle (`GET /api/*`) und die Launcher-Seite bleiben bewusst anonym — sie sind ohne Anmeldung aus dem Internet erreichbar; würden sie das Konto erben, wäre alles, was es sieht, für jede:n lesbar. Bei einer Repository-URL ohne `https` gehen die Zugangsdaten im Klartext über die Leitung (Basic ist base64, keine Verschlüsselung); der Server warnt darüber beim Start. |
 | `ALLOW_SERVICE_WRITES` | _(nicht gesetzt)_ | alle | Erlaubt dem **Dienstkonto** die kuratierenden (schreibenden) Werkzeuge. Standardmäßig aus: eine Änderung unter einem gemeinsamen Konto ist niemandem zuzuordnen — in der Historie des Repositorys steht der Kontoname, nicht die Person, die sie angefordert hat. Wer sich mit dem eigenen WLO-Login meldet, darf immer schreiben und braucht hier nichts; anonyme Aufrufende dürfen nie — sie sehen die Werkzeuge (nur so lernt ihr Client, eine Anmeldung anzubieten), und jeder Aufruf wird abgelehnt. Gilt ebenso für den stdio-Modus, wo die Zugangsdaten aus der Umgebung kommen und daher als Dienstkonto gelten. Gültige Werte: `1`, `true`, `yes`, `on`; alles andere (auch `false`) lässt es aus. Siehe [Kuratieren](#kuratieren-schreiben-in-wlo). |
+| `ALLOW_PREPARED_WRITES` | _(nicht gesetzt)_ | alle | Erlaubt einem angemeldeten Aufrufer, einen Schreibvorgang zu **vorbereiten**, statt ihn auszuführen: die Antwort beschreibt dann die Anfrage, die eine andere Stelle — typischerweise ein Widget im Browser der Nutzerin, mit deren eigener Sitzung — abschickt. Gibt kein Schreibrecht (anders als `ALLOW_SERVICE_WRITES`); anonyme Aufrufer können nicht vorbereiten. Aus, solange nichts eingebettet ist. Gültige Werte: `1`, `true`, `yes`, `on`. |
+| `REVIEW_RECEIVER` | _(nicht gesetzt — `submit_content` und `submit_contents` verweigern)_ | alle | Gruppe (`GROUP_…`) oder Person, der ein zur redaktionellen Prüfung eingereichter Datensatz zugewiesen wird. Bewusst keine Vorgabe: ein Repository nimmt eine Einreichung an einen unbekannten Empfänger mit `200` an, und niemand sieht sie. Eine Gruppe wird vor jeder Einreichung nachgeschlagen; bei `404` wird nichts eingereicht. Eine WLO-Instanz setzt `GROUP_ORG_WLO-Uploadmanager`. |
 | `AUTH_PRIVATE_KEY` | _(nicht gesetzt)_ | http | PKCS#8-PEM, das **persönliche Zugangsblöcke** einschaltet: Wer sich unter `/auth` einen verschlüsselten Block holt, trägt ihn einmal als `Bearer …` in das Authorization-Feld seines KI-Programms ein und kann ihn unter `/auth-revoke.html` (oder `/auth/revoke` — dieselbe Seite) sperren: entweder durch Einfügen des Blocks oder per WLO-Anmeldung, die alle Zugänge des Kontos auf einmal beendet. Der zweite Weg ist der einzige für OAuth-Nutzer, die ihren Block nie zu sehen bekommen. Pro Konto gelten die zehn zuletzt geholten Blöcke. Nicht gesetzt heißt: Funktion komplett aus — die `/auth/…`-Endpunkte antworten 404, die Seiten sagen es, ein Bearer-Header wird abgelehnt wie bisher. Der öffentliche Schlüssel wird hieraus **abgeleitet**, es gibt also keine zweite Variable, die auseinanderdriften könnte. Erzeugen mit `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. **Dieser Schlüssel entschlüsselt jeden ausgestellten Block zu einem lebenden WLO-Passwort** — er gehört in die `.env` auf dem Server, nie ins Image und nie ins Repository. |
 | `AUTH_PRIVATE_KEY_PREVIOUS` | _(nicht gesetzt)_ | http | Der vorherige Schlüssel während eines Wechsels. Ausgestellt wird immer mit dem aktuellen, geöffnet mit beiden — sonst würde ein Wechsel alle Nutzerkonfigurationen gleichzeitig ungültig machen. Nach dem Überlappungsfenster wieder entfernen. Ein unbrauchbarer Wert schaltet die Funktion **aus**, statt das Fenster still zu verwerfen: sonst bräche genau das, wofür es existiert, und man erführe es von Nutzerbeschwerden statt aus dem Start-Log. |
 | `AUTH_REGISTRY_PATH` | `/data/access-registry.json` | http | Ablageort der Positivliste ausgestellter Zugangs-IDs. Sie enthält IDs, Benutzernamen und Ausstellungszeitpunkt — **nie ein Credential**. Es ist eine POSITIV-Liste: Geht sie verloren, funktioniert kein Block mehr (unbequem) statt dass jeder widerrufene wieder gilt (unsicher). In Docker ist das das einzige beschreibbare Volume; `read_only: true` gilt für alles andere weiter. **Sichern.** |
@@ -209,8 +217,16 @@ hinaus meist setzt, hängt davon ab, wie der Server läuft:
 | `INBOX_ID` | `-inbox-` | alle | nodeId des Ordners, in dem neue Datensätze landen, wenn der Server unter dem **Dienstkonto** schreibt (ein persönlicher Login legt in `-userhome-` an). Vorgabe ist der Repository-eigene Alias `-inbox-`; für einen gemeinsamen Ordner die nodeId setzen. nodeIds gelten nur für ein Repository, deshalb gibt es bewusst keine eingebaute ID. |
 | `AUTH_CREDENTIAL_LIMIT` | `10` | HTTP-Modus | Wie viele **verschiedene** Logins eine Client-Adresse innerhalb von 10 Minuten vorzeigen darf; darüber 429. Der Server reicht einen mitgeschickten `Authorization`-Header nach oben weiter, könnte also zum Durchprobieren von WLO-Logins unter *unserer* Adresse dienen. Eine Anfragen-pro-Minute-Grenze wäre hier das falsche Mittel — ein Modus-3-Client sendet den Header bei **jedem** Aufruf. Das Signal sind verschiedene Logins: eine echte Person hat genau eines. `0` schaltet die Prüfung ab. |
 | `TICKET_CREDENTIAL_LIMIT` | `200` | HTTP-Modus | Dieselbe Schranke für `POST /auth/ticket`, wo ein eingebettetes Widget das Ticket der auf der Gastgeberseite angemeldeten Person eintauscht — mit **eigenem** Budget und eigenen Töpfen, damit die Seitenaufrufe eines Besuchers nicht das `/auth/issue`-Budget derselben Adresse aufzehren. Zwanzigmal so hoch wie die Zeile darüber, und zwar aus dem Grund, auf dem die CORS-Ausnahme dieses Endpunkts ohnehin ruht: ein Ticket vergibt das Repositorium, es ist nicht ratbar — die Anzahl *verschiedener* Tickets von einer Adresse sagt also nichts über einen Angriff aus, während die Adresse im Regelfall geteilt ist: ein Widget auf einer Portalseite hängt eine ganze Klasse hinter eine NAT-Adresse. Bei `10` bekam die elfte angemeldete Person des Tages eine Absage. Unbegrenzt ist es trotzdem nicht: der Zähler behält je verschiedenem Ticket einen Hashwert für das Zeitfenster, und genau das wird hier begrenzt. Die schärfere Bremse ist ohnehin `API_RATE_LIMIT_RPM` mit rund 300 Versuchen im selben Fenster. `0` schaltet die Prüfung ab. |
+| `READY_PROBE_MS` | `30000` | HTTP-Modus | Abstand der Repository-Probe hinter `GET /ready`: eine anonyme Suche mit einem Treffer, die nach dem Start zugleich den Suchpfad aufwärmt. `0` = keine regelmäßige Probe; `/ready` fragt dann bei Bedarf, höchstens alle 30 s. |
+| `METRICS_TOKEN` | – | HTTP-Modus | Schaltet `GET /metrics` (Prometheus-Text) auf dem öffentlichen Port ein, beantwortet nur mit `Authorization: Bearer <token>`. Mindestens 16 Zeichen; kürzer wird mit einer Warnung abgelehnt, und der Pfad bleibt aus (404). |
+| `INTERNAL_PORT` | `0` | HTTP-Modus | Zweiter Listener nur für `/health`, `/ready` und `/metrics` — für Proben und einen Scraper, die der öffentliche Proxy nicht erreicht. Dort braucht `/metrics` kein Token, außer `METRICS_TOKEN` ist gesetzt; der Server warnt beim Start, wenn dieser Port ohne Token auf allen Schnittstellen lauscht. `0` = keiner. |
+| `INTERNAL_BIND_ADDR` | alle Schnittstellen | HTTP-Modus | Schnittstelle des internen Ports, z. B. `127.0.0.1`. |
+| `INTERNAL_PATHS_PUBLIC` | `1` | HTTP-Modus | `0` nimmt `/ready` und `/metrics` vom öffentlichen Port (nur mit einem `INTERNAL_PORT` ungleich `PORT`, sonst mit Warnung ignoriert). `/health` bleibt öffentlich. |
+| `LOG_LEVEL` | `info` | beide | `debug`, `info`, `warn` oder `error`; Zeilen darunter werden nicht geschrieben. Ein unbekannter Name bleibt bei `info` (im HTTP-Modus mit Warnung). |
+| `LOG_PERSONAL_DATA` | – | beide | Ungesetzt: Client-Adresse, Kontoname und Suchwort erscheinen im Log nur als Pseudonym je Prozess (`~` + 12 Hex-Zeichen). `plain` schreibt die Werte. |
 | `DISABLE_UNSAFE_TOOLS` | *(nicht gesetzt — nichts abgeschaltet; ausgeliefert als `all`)* | alle | Schaltet Werkzeuge ab, die sich als **unsicher** deklarieren. Namensliste (Komma oder Leerzeichen) oder `all` (auch `1`/`true`/`yes`/`on`). Nicht gesetzt heißt: unsichere Werkzeuge SIND registriert, und der Server warnt beim Start mit Name und Begründung — ein Risiko, das nur im Changelog steht, liest niemand, der ein Deployment erbt. `.env.example` und `docker-compose.yml` liefern `all` aus, in einem echten Deployment sind sie also **ab Werk aus**; auf einen leeren Wert setzen schaltet sie an. Betroffen ist derzeit genau ein Werkzeug: `get_url_text`. `get_content_text` ausdrücklich **nicht** — siehe [Als unsicher deklarierte Werkzeuge](#als-unsicher-deklarierte-werkzeuge). |
 | `TEXT_EXTRACTION_URL` | *(keiner — nicht gesetzt = aus)* | alle | Basis-URL des Text-Extraktionsdienstes, auf den `get_content_text` bei extern verlinktem Material (`ccm:wwwurl`) zurückfällt, dessen Text das Repository nicht gespeichert hat. Jede Instanz betreibt üblicherweise einen eigenen, deshalb gibt es **keinen Default**: nicht gesetzt (oder leer) schaltet den externen Weg ab und loggt den Grund, dann bleibt `/textContent` des Repositories die einzige Quelle. Ein Wert, der nicht als Basis taugt (kein Schema, kein http(s), oder mit Query/Fragment), schaltet ihn ebenfalls ab und warnt, damit ein Tippfehler keine Material-URLs an einen nicht gewählten Host schickt. Auf den Extraktionsdienst *deines* Repositories zeigen lassen — ein Default auf den Staging-Dienst hat Produktions-Material-URLs in eine andere Umgebung geschickt. |
+| `BAPI_FLOWS` | *(keiner — nicht gesetzt = aus)* | alle | b-api-Flows (`namespace/id`, kommagetrennt), die eine Person über diesen Server starten darf. Nicht gesetzt, leer oder `none`: `start_flow`, `list_flows`, `flow_status` und `cancel_flow` stehen nicht in der Liste. Kein Flow ist vorgegeben. Die Aufrufe gehen über den b-api-Proxy des Repositorys (`{REPOSITORY_URL}/rest/bapi`) mit der EIGENEN Anmeldung der Person, nie mit dem Dienstkonto. Einträge, die kein Flow-Name sind, werden verworfen; das Startprotokoll nennt ihre Anzahl. |
 | `TEXT_TIMEOUT_MS` | `25000` | alle | Timeout (ms) für Volltext-Abrufe — sowohl `/textContent` als auch den Extraktionsdienst. Bewusst größer als `FETCH_TIMEOUT_MS`: `/textContent` wurde mit 4,6 s Median und 9,2 s Maximum gemessen. Volltext ist der eine Aufruf, der länger dauern darf als alles andere. |
 | `TOPIC_POOL` | `10` | alle | Fächerbreite für die Anreicherung von Themenseiten-Kandidaten (parallel abgesetzte Metadaten-Abrufe). Höher = weniger sequenzielle Wellen bei mehr gleichzeitiger Upstream-Last. |
 | `COMPENDIUM_SECTION_MAX` | `2000` | alle | Zeichen, die **ein Hauptabschnitt** eines Kompendiumstextes beitragen darf, wenn `get_collection_text` ohne `query` aufgerufen wird. Jeder Abschnitt erscheint weiterhin — jeder wird für sich gekappt, keiner verschwindet hinter einem anderen —, und das Inhaltsverzeichnis ist immer vollständig; mit `query` gilt der Deckel stattdessen je Passage. Was ein Hauptabschnitt ist, wird am Dokument abgelesen (die flachste Überschriftenebene, die mehr als einmal vorkommt), denn alle zehn Texte auf Staging mit Überschriften tragen ihren Titel in einer einzelnen H1: ein Deckel „je H1“ hätte jedes Dokument als Ganzes gekappt. Beim Standardwert ändert sich genau eine der elf Sammlungen mit Kompendiumstext (65 250 → 20 802 ausgelieferte Zeichen), die anderen zehn kommen unverändert — der Deckel ist für den Ausreißer. Eine Betreiber-Einstellung und kein Aufrufparameter: er existiert, damit eine Antwort nicht endlos wird, und wer ihn hochsetzen kann, hat keinen. `/api/compendium` und `search_content?includeCompendium` sind nicht betroffen und liefern weiterhin den Volltext. |
@@ -220,9 +236,10 @@ hinaus meist setzt, hängt davon ab, wie der Server läuft:
 | `WIDGET_DOMAIN` | nicht gesetzt | alle | App-Identitäts-Domain für die ChatGPT-Plugin-Submission (dort Pflicht + pro App eindeutig; Widgets rendern unter `<domain>.web-sandbox.oaiusercontent.com`). Wenn gesetzt, wird sie auf `_meta.ui.domain` **und** dem Alias `openai/widgetDomain` ausgewiesen; **wenn nicht gesetzt, auf keinem von beiden** — ein Host validiert die Domain gegen sein eigenes Sandbox-Format und verwirft bei fremden Werten das ganze Widget (und bricht den zugehörigen Tool-Call ab): Claude erwartet `{hash}.claudemcpcontent.com` und normalisiert den Vendor-Alias auf den Standard-Key, es reicht also nicht, nur einen wegzulassen. Für Claude und jeden Nicht-ChatGPT-Host nicht setzen. Die *Verbindungs*-Liste der Widget-CSP bleibt unabhängig davon auf der edu-sharing-Origin — zur Bildliste siehe die nächste Zeile. |
 | `WIDGET_IMAGE_DOMAINS` | `https://img.youtube.com` | alle | Zusätzliche Origins, von denen die Widget-CSP **Vorschaubilder** laden darf, kommagetrennt. Erweitert ausschließlich `resource_domains`; `connect_domains` bleibt allein das Repository, denn das Widget stellt selbst keine Anfragen. Die Vorgabe ist gemessen, nicht geraten: das Repository liefert die Vorschau nicht immer selbst — bei YouTube-Datensätzen antwortet `/preview` mit `302` auf den Thumbnail-Host des Anbieters (2026-08-21: 3 von 78 auflösbaren Vorschauen), und ein Browser prüft die CSP-Host-Regel bei **jeder** Weiterleitungsstufe erneut. Ohne den Eintrag zeigten diese Kacheln ein kaputtes Bild, während die Web-Oberfläche des Repositorys das Thumbnail zeigt. **Datenschutz:** ein freigegebener Host erhält die IP-Adresse der betrachtenden Person, sobald eine solche Kachel gerendert wird — mit dem Wert `none` wird das vollständig unterbunden (die Kacheln zeigen dann ihr Dokumentsymbol). Es muss dieses Wort sein und kein leerer Wert: `docker-compose.yml` reicht jede Einstellung als `"${VAR:-}"` durch, ein nicht konfigurierter Container zeigt also immer einen Leerstring. |
 | `MAX_BODY_BYTES` | `4194304` (4 MB) | HTTP-Modus | Maximale Request-Body-Größe **in Bytes**; größere POSTs erhalten `413`. Begrenzt einen Speichererschöpfungs-Vektor. Nur reine Ziffern — `1MB` wird mit einer Warnung abgelehnt und der Standard behalten, statt als `1` Byte gelesen zu werden (womit jede Anfrage `413` bekäme). |
-| `RATE_LIMIT_RPM` | `120` | HTTP-Modus | Anfragen/Minute **pro Client-IP** am MCP-Endpunkt; über dem Limit wird `429` zurückgegeben. `/health` ist ausgenommen. `0` zum Deaktivieren (z. B. hinter einem WAF-/Plattform-Limiter). |
+| `RATE_LIMIT_RPM` | `120` | HTTP-Modus | Anfragen/Minute **pro Client-IP** am MCP-Endpunkt; über dem Limit wird `429` zurückgegeben. `/health` und `/ready` sind ausgenommen. `0` zum Deaktivieren (z. B. hinter einem WAF-/Plattform-Limiter). |
 | `API_RATE_LIMIT_RPM` | `30` | HTTP-Modus | Anfragen/Minute **pro Client-IP** an den öffentlichen REST-Endpunkten (`GET /api/*`); über dem Limit `429`. Strenger als `RATE_LIMIT_RPM`, da es eine anonyme öffentliche Oberfläche ist. `0` zum Deaktivieren. |
 | `TRUST_PROXY` | `false` | HTTP-Modus | Bei wahrem Wert (`1`/`true`/`yes`) wird die Client-IP aus dem letzten (Proxy-angehängten) `X-Forwarded-For`-Hop statt aus der Socket-Adresse genommen — nötig für korrektes Rate-Limiting pro Client **hinter einem Reverse-Proxy**. Standardmäßig aus, da `X-Forwarded-For` auf einem direkt exponierten Server fälschbar ist. |
+| `TRUSTED_PROXY_CIDRS` | _(nicht gesetzt)_ | HTTP-Modus | Hinter der b-api: kommagetrennte Netze ihres Proxys (`10.0.0.0/8, fd00::/8`). Solange die Adresse in einem davon liegt, gilt der `X-Forwarded-For`-Hop davor, bis zur ersten Adresse außerhalb — so bekommt jede:r Aufrufende der b-api ein eigenes Ratenlimit. Nur das eigene, engste Netz der b-api eintragen, nie ein ganzes Pod-Netz. Einträge, die kein Netz sind, nennt der Start; ein `/0` wird gewarnt. |
 
 **Zahlenformate.** Jede numerische Variable oben nimmt reine Ziffern und sonst
 nichts. Ein Wert mit Einheit oder Trennzeichen (`20s`, `1MB`, `120/min`) wird
@@ -268,7 +285,8 @@ läuft der Aufruf anonym. Welcher Modus aktiv ist, sagt das Werkzeug
 edu-sharing falsche Zugangsdaten nicht ablehnt, sondern als Gast antwortet.
 
 Ob Modus 3 zur Verfügung steht, hängt vom KI-Programm ab: es muss einen eigenen
-Header für die Verbindung zulassen. Wo das nicht geht, bleiben Modus 1 und 2.
+Header für die Verbindung zulassen. Programme ohne Header-Feld (ChatGPT) erreichen
+dieselben Rechte über [OAuth](#anmelden-per-oauth); wo beides nicht geht, bleiben Modus 1 und 2.
 
 > **Ein Server = ein Repository.** Jeder Prozess zeigt auf genau eine
 > edu-sharing-Instanz. Um Prod und Staging parallel zu bedienen, betreiben Sie
@@ -286,7 +304,7 @@ npm run dev:http:default  # HTTP mit .env (Standard-edu-sharing, PORT aus .env, 
 npm run dev:http:wlo      # HTTP mit .env.wlo (PROFILE=wlo, eigener PORT, z. B. 3001) — läuft parallel zum anderen
 npm test                  # Offline-Tests (node:test), zweimal: WLO- und Standardprofil
 npm run test:coverage     # dieselbe Suite plus Coverage-Bericht des Runners
-npm run test:live         # Schreib-Vertragstests gegen STAGING (braucht .env-Zugangsdaten)
+npm run test:live         # Schreib-Vertragstests gegen die Testinstanzen in `LIVE_HOSTS` (`tests/live/guard.ts`: Staging und lokales Backend; braucht .env-Zugangsdaten)
 npm run typecheck         # Typ-Gate über src + tests + Widget-Einstiegspunkte
 npm run lint              # ESLint, nur Korrektheitsregeln (siehe eslint.config.mjs)
 ```
@@ -381,7 +399,6 @@ vorausgefüllt mit dem markierten Text (`/launcher.html?q=<Auswahl>`).
 | 18 | `lookup_publishers` | Anbieter/Quellen mit Materialzahl je Anbieter auflisten (Facette) | markdown / json |
 | 19 | `get_related_content` | „Mehr davon“: Inhalte mit gleichem Fach/gleicher Stufe wie ein Seed-Node (+ optional Geschwister) | markdown / json |
 | 20 | `get_node_breadcrumb` | Ahnenpfad einer Sammlung (Wurzel → Node) im Inhaltsbaum | markdown / json |
-| `get_node_collections` | In welchen Sammlungen ein Material geführt wird — die Umkehrung aller anderen Abfragen. Beantwortet „wo ist das eingeordnet?" und „wo finde ich mehr davon?". Löst eine Reference-ID zuerst auf ihr Original auf, damit eine ID aus einem Sammlungs-Listing genauso funktioniert wie eine aus der Suche. |
 | 21 | `get_collection_stats` | Zusammensetzung einer Sammlung: Datei-/Untersammlungs-Zahlen + Typ/Fach/Stufe-Aufschlüsselung | markdown / json |
 | 22 | `search_skill` | Passende WLO-„Skills“ (Inhaltsart `ai_skill`) finden — nodeId, Titel, Beschreibung, Keywords, ohne Anleitungstext | markdown / json |
 | 23 | `get_skill` | Die an einen Skill angehängte Anleitung (SKILL.md) zu einer nodeId laden | markdown / json |
@@ -394,6 +411,7 @@ vorausgefüllt mit dem markierten Text (`/launcher.html?q=<Auswahl>`).
 | 30 | `find_content_by_url` | Gibt es zu bis zu 20 Web-Adressen schon einen Datensatz (`ccm:wwwurl`), genau oder nach Bereinigung — nur wo das Profil `search.sourceUrl` erklärt | markdown / json |
 | 31 | `get_collection_overview` | EINE Sammlung auf einen Blick: Kopf, Pfad, Textgliederung, Statistik, freigegebene Skills, Untersammlungen mit Zahl, erste Inhalte — Teile parallel, ein fehlender steht in `missing` | markdown (+ strukturiert) |
 | 32 | `list_collection_tree` | Der Teilbaum unter EINER Sammlung als flache Liste (nodeId, Titel, Pfad, Tiefe, parentId), bis 4 Ebenen, in Seiten — zum Rechnen, nicht zum Stöbern | markdown / json |
+| 33 | `search_content_many` | Bis zu 8 Inhaltssuchen in EINEM Aufruf, je bis zu 5 Treffer in Kurzform — ein Material je Schritt eines Lernpfads; `distinct` zeigt jedes Material bei der Anfrage, zu der es am besten passt | markdown / json |
 
 Die Anzeige-/Such-Tools liefern zusätzlich `structuredContent` (gegen ein
 Tool-`outputSchema` validiert) und tragen `annotations` (`readOnlyHint`;
@@ -434,11 +452,15 @@ Multi-Query-Expansion + Qualitäts-Reranking.
 `includeParents?`, `includeRaw?`, `outputFormat?`. Gibt dieselbe
 `FormattedNode`-Struktur zurück wie die Suchtools, dazu optional gespeicherten
 Volltext, Eltern-Sammlungen und rohe `ccm:*`/`cclom:*`-URIs. Bei Sammlungen mit
-gepflegtem **kompendialem Text** (`ccm:oeh_collection_compendium_text`) kommt
+gepflegtem **kompendialem Text** kommt
 dieser als `compendiumText` mit — die sachrichtigste Quelle für eine
-Sammlungszusammenfassung. Die Detail-Tools liefern den vollen Text
-(`-all-`-Abfrage); Sammlungssuche/-liste/-browse liefern ihn ebenfalls (Teil von
-`DISPLAY_PROPS`) — in `markdown` auf 500 Zeichen gekürzt, in `json` vollständig.
+Sammlungszusammenfassung. Wo das Repository es anbietet, wird der Text aus dem
+Inhaltsspeicher (`ccm:ai_compendium`) gelesen, mit der alten Eigenschaft
+`ccm:oeh_collection_compendium_text` als Rückfall. Die Detail-Tools liefern den vollen Text
+(`-all-`-Abfrage); Sammlungssuche/-liste/-browse liefern einen in der alten
+Eigenschaft gespeicherten Text ebenfalls (Teil von `DISPLAY_PROPS`) — in `markdown`
+auf 500 Zeichen gekürzt, in `json` vollständig —, bei einem Text im Inhaltsspeicher
+nur den Hinweis, dass einer vorhanden sein kann (`compendiumPossible`); `get_collection_text` holt ihn.
 
 **5. `search_all`** — `query` (erforderlich), die sechs Filter (inkl. `license`), `maxContent?`
 (1–50, Standard 8), `maxCollections?` (1–20, Standard 5), `include?`
@@ -547,7 +569,7 @@ aus aufrufen darf. `search` nimmt eine `query` und liefert bewusst leichte
 Treffer (`{id, title, url}`), damit ein Modell zitieren kann, ohne volle
 Datensätze zu bezahlen; `fetch` nimmt eine dieser `id`s und liefert das ganze
 Dokument (`{id, title, text, url, metadata}`). Beide sind eine dünne Schicht
-über derselben Pipeline wie 2 und 23 — angeboten unter den Namen, die die
+über derselben Pipeline wie 5 (`search`, über `search_all`) und 4 (`fetch`, der Weg von `get_node_details`) — angeboten unter den Namen, die die
 Konvention verlangt, damit ein Host sie findet. Für alles, was eine Person in
 Worten fragt, sind die reichhaltigeren Werkzeuge oben die bessere Wahl.
 
@@ -638,7 +660,7 @@ benennen sollte, statt eine leere Welt zu melden.
 — `url`, `method?` (`browser` Standard / `simple`), `maxChars?` (500–50000,
 Standard 8000), `outputFormat?`. Der Text hinter einer **beliebigen**
 Web-Adresse — für eine Adresse, die im Gespräch genannt wurde, nicht für einen
-WLO-Datensatz. Für WLO-Material 23 nehmen: das liest direkt aus dem Repository,
+WLO-Datensatz. Für WLO-Material 24 nehmen: das liest direkt aus dem Repository,
 ist schneller und funktioniert dort, wo dieses Werkzeug scheitert. Kein Text ist
 eine normale Antwort mit `reason` — `not_http`, `private_host`, `dns_failed`,
 `service_disabled` (eine Server-Einstellung fehlt, das liegt nicht an der Seite),
@@ -690,6 +712,29 @@ Grenze von 400 Abfragen erreicht hat. `order: "position"` sortiert nach der
 gesetzten Position (`ccm:collection_ordered_position`, eine Core-Eigenschaft),
 sonst nach Titel; `childrenPositioned` sagt je Elternknoten, welcher Fall galt.
 Ein Datensatz oder ein einfacher Ordner als Start antwortet `not_a_collection`.
+
+**33. `search_content_many`** — `queries` (1–8 × `{id, query, filters?}`), die
+gemeinsamen Filter von `search_content`, `maxResults?` (1–5, Vorgabe 3),
+`distinct?`, `outputFormat?`. Auf Zeit gebaut, nicht die Einzelsuche in einer
+Schleife: drei Suchvarianten statt fünf, zehn Kandidaten je Variante, ein Pool
+von sechs Anfragen für den ganzen Aufruf, 8 s je Anfrage und 15 s je Aufruf.
+Treffer kommen in Kurzform unter `results[id]`; `more` sagt, dass es weitere gibt,
+nie wie viele. Eine Anfrage, die nicht antwortete oder deren Filter sich nicht
+auflösen oder hier nicht filtern lässt, steht in `missing` — nie als leere
+Liste, nie ungefiltert gesucht. Eine Lizenzgruppe wie „OER“ wird abgelehnt (eine
+Suche je Lizenz).
+
+**Das Argument `collection` (Werkzeuge 3, 9, 14, 15, 31, 32).** Die Werkzeuge, die
+mit EINER Sammlung arbeiten, nehmen statt der nodeId auch ihren Titel:
+`collection: "Optik"`. Der Titel muss genau stimmen (Groß-/Kleinschreibung und
+Leerzeichen/Bindestrich ausgenommen; ä/ae, ß/ss und ein fehlender Trenner nur,
+wenn sonst nichts passt, und die Antwort sagt es) — geraten wird nie. Keine oder
+mehrere gleichnamige, oder eine Suche, die nicht alles sehen konnte, antworten
+mit `ambiguous_collection` und bis zu fünf Kandidaten samt Pfad, statt das
+Werkzeug auszuführen. Wo das Profil nach Fächern filtern kann, unterscheidet
+`discipline` (`collectionDiscipline` bei `search_within_collection`)
+gleichnamige. Ein aufgelöster Name steht zuerst in der Antwort und kommt als
+`resolvedCollection` mit.
 
 **28. `get_skill_registry`** — `collectionId`, `context?`, `outputFormat?`.
 Welche Skills **eine Sammlung freigegeben** hat — die Umkehrung dessen, was 22
@@ -881,8 +926,8 @@ OAuth-Verbindung. Es gibt kein `refresh_token` und keine Ablauffrist: der Zugang
 endet, wenn er widerrufen oder das WLO-Passwort geändert wird.
 
 **Wer nichts mitschickt, liest weiter anonym.** Eine Anfrage ohne
-`Authorization` bekommt die **vollständige** Liste — alle 42 Werkzeuge, die
-vierzehn Kurations-Werkzeuge eingeschlossen. Die sind für jeden *sichtbar* und
+`Authorization` bekommt die **vollständige** Liste — alle Werkzeuge, die
+Kurations-Werkzeuge eingeschlossen. Die sind für jeden *sichtbar* und
 verweigern erst beim Aufruf, mit einer OAuth-Aufforderung: genau daran bietet
 ein Host die Anmeldung an, denn ein Modell, das nie ein Schreibwerkzeug sieht,
 fragt auch nie danach. Der `401` entsteht nur bei einem vorgelegten, aber
@@ -899,8 +944,8 @@ unbrauchbaren Token — und trägt dann den Verweis auf die Discovery-Dokumente.
 Kuratierende Werkzeuge verändern Daten im Repository. Sie sind deshalb doppelt
 abgesichert und handeln nie in einem Schritt.
 
-**Wer schreiben darf.** Anonyme Aufrufende nie — die Werkzeuge werden gar nicht
-erst registriert und tauchen in `tools/list` nicht auf. Wer sich mit dem eigenen
+**Wer schreiben darf.** Anonyme Aufrufende nie — die Werkzeuge werden für alle gelistet
+und verweigern beim Aufruf. Wer sich mit dem eigenen
 WLO-Login meldet, immer. Das eingerichtete Dienstkonto nur, wenn
 `ALLOW_SERVICE_WRITES` gesetzt ist: eine Änderung unter einem gemeinsamen
 Konto ist niemandem zuzuordnen, weil in der Historie des Repositorys der
@@ -952,12 +997,19 @@ Werten „keine Auffälligkeiten gefunden (Maschine)", „Auffälligkeiten gefun
 (Maschine)" oder „ungeprüft". Ein Ergebnis, das ein MENSCH geprüft hat, wird
 abgelehnt: der Wert benennt, wer geprüft hat, und ein Modell kann nicht
 bezeugen, dass eine Person hingesehen hat. |
+| `update_contents` | Ändert die Metadaten vieler Datensätze mit **einer** Bestätigung. Direkt schreibbare Felder werden geschrieben und zurückgelesen; Felder, die redaktionell bestätigt werden müssen, werden als Vorschlag hinterlegt. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
 | `create_content` | Legt einen neuen Datensatz an, auf **zwei Wegen**. `url` — das Material liegt woanders und wird verlinkt; gibt es zu dieser URL schon einen Datensatz, wird dieser genannt statt einen zweiten anzulegen. `content` / `fileBase64` — der Datensatz **traegt** das Material als Datei (im Chat geschriebenes Markdown, ein erzeugtes PNG/JPEG/GIF/WebP, als reines Base64 oder als `data:`-URL), fuer Inhalte ohne eigene URL. Genau eine Quelle. Der Upload steht mit Name, Typ, Groesse und Pruefsumme in der Bestaetigungs-Vorschau und wird danach zurueckgelesen. Der Datensatz ist ein Entwurf und geht NICHT in die redaktionelle Warteschlange. |
 | `submit_content` | Reicht einen vorhandenen Datensatz zur redaktionellen Pruefung ein. Ein eigener Schritt, nie automatisch — damit kein Entwurf bei der Redaktion landet, weil jemand noch am Schreiben war. |
+| `submit_contents` | Reicht viele Datensätze mit **einer** Bestätigung zur redaktionellen Prüfung ein, mit einer gemeinsamen Notiz. Ein Datensatz, der schon in der Warteschlange liegt, wird so gemeldet und nicht erneut eingereicht. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
+| `attach_fulltext` | Legt einen Volltext (Markdown) im `textContent` eines Datensatzes OHNE Datei ab. Das Schreiben ersetzt den Inhalt des Datensatzes, deshalb werden ein Datensatz mit Datei, ein verlinkter Datensatz und eine Sammlung schon vor dem Schlüssel abgelehnt; der Text wird zurückgelesen. |
+| `attach_fulltexts` | Legt Volltexte (Markdown) für viele Datensätze mit **einer** Bestätigung ab (bis zu 200 Einträge, zusammen 3 000 000 Bytes). Je Datensatz gelten die Regeln von `attach_fulltext`; die Vorschau zählt neu, ersetzt, unverändert und abgelehnt. Läuft in Abschnitten von ca. 40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
 | `create_collection` | Legt eine Sammlung an (eine kuratierte Themenseite), auf oberster Ebene oder als Untersammlung. |
+| `create_collection_tree` | Legt einen ganzen Baum von Untersammlungen unter einer bestehenden Sammlung mit **einer** Bestätigung an (bis zu 250 Knoten, Tiefe 4), je Knoten optional mit Beschreibung, Fach, Bildungsstufe und Schlagwörtern. Eine gleichnamige vorhandene Untersammlung wird übernommen (`onExisting`); Geschwister entstehen in der genannten Reihenfolge. Wo das Repository den Baum-Endpunkt anbietet, entsteht ein neuer Teilbaum in einer einzigen atomaren Anfrage, sonst Schritt für Schritt. Läuft in Abschnitten von ca. 40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
 | `rename_collection` | Ändert Titel und Beschreibung einer Sammlung. |
 | `add_to_collection` | Nimmt vorhandenes Material in eine Sammlung auf. Nichts wird verschoben oder kopiert — eine Sammlung enthält Verweise. |
+| `add_to_collections` | Nimmt viele Materialien mit **einer** Bestätigung in viele Sammlungen auf. Eine Verknüpfung wird als ihr Original aufgenommen; an einer Sammlung, die die Anmeldung nur lesen darf, wird stattdessen vorgeschlagen; `removeFrom` sortiert um. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
 | `remove_from_collection` | Nimmt Material aus einer Sammlung heraus. Das Material bleibt bestehen und in allen anderen Sammlungen. |
+| `remove_from_collections` | Nimmt viele Materialien mit **einer** Bestätigung aus Sammlungen heraus. Nur der Verweis geht; ein Datensatz, der als Original direkt in der Sammlung liegt, wird abgelehnt, weil das Herausnehmen ihn löschen würde. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
 | `update_collection_text` | Schreibt, ersetzt oder entfernt den redaktionellen Kompendialtext einer Sammlung (Markdown). |
 | `set_topic_page` | Legt fest, **welche Variante** eine Themenseite öffentlich rendert. Legt nichts an, löscht und sortiert nichts. Das einzige Kurationswerkzeug, dessen Ergebnis sofort öffentlich sichtbar ist — deshalb liegen alle Prüfungen hier: Das gespeicherte `ccm:page_config`-Dokument wird bearbeitet statt neu gebaut (unbekannte Schlüssel und die Variantenliste bleiben erhalten), eine fremde Variante wird abgelehnt, ein unlesbares Dokument nicht überschrieben, und danach wird zurückgelesen und neu geparst. Das Repository prüft davon nichts — gemessen am 09.08.2026 speichert es auch die Zeichenkette `"not json at all"` und antwortet mit 200. |
 | `suggest_metadata` | Schlägt Werte mit Begründung vor, statt sie zu schreiben. Der Datensatz bleibt unverändert. |
@@ -965,6 +1017,19 @@ bezeugen, dass eine Person hingesehen hat. |
 | `decide_suggestion` | Nimmt an (schreiben, zurücklesen, dann vermerken) oder lehnt ab. |
 | `delete_content` | Löscht einen Datensatz. Über diesen Server nicht rückgängig zu machen — siehe unten. |
 | `delete_collection` | Löscht eine Sammlung samt Untersammlungen. Das darin verlinkte Material bleibt bestehen. |
+| `delete_collections` | Löscht viele Sammlungen mit **einer** Bestätigung — aber nur leere (ohne Untersammlung, Verweis oder eigenes Material); alles andere bleibt und kommt als `not_empty` zurück. Läuft in Abschnitten von ca. 40 s; `continuationToken` setzt ohne neue Bestätigung fort. |
+| `delete_own_content` | Löscht bis zu zehn EIGENE Datensätze aus dem persönlichen Bereich — von dieser Anmeldung angelegt, nirgends verwendet, nicht öffentlich. Jede Bedingung wird in der Vorschau und direkt vor dem Löschen geprüft; ein Knoten, der eine verletzt, bleibt mit Begründung. Nur mit der eigenen Anmeldung, nie über das gemeinsame Konto. |
+
+### b-api-Aufträge (nur mit `BAPI_FLOWS`)
+
+Nur gelistet, wenn die Betreiberin mindestens einen Flow freigibt. Sie handeln als die angemeldete Person über den b-api-Proxy des Repositorys und weisen das gemeinsame Dienstkonto ab, auch wo es sonst schreiben darf.
+
+| Tool | Was es tut |
+|---|---|
+| `start_flow` | Startet einen freigegebenen Flow. Zweistufig: Die Vorschau nennt Flow, Sprache und jeden Datensatz mit id und Titel und sagt, welche Felder `node-metadata-write` ersetzt (jede Änderung eine neue Version). Feldwerte zeigt sie nicht — die erzeugt der Flow erst beim Laufen —, und was er schreibt, liest dieser Server **nicht** zurück; `flow_status` gibt den Bericht der b-api weiter. Vorher wird jeder Datensatz geprüft: ein einzelnes Material, für diese Anmeldung schreibbar, keine Sammlungs-Verknüpfung. Die Eingaben eines anderen freigegebenen Flows zeigt die Vorschau roh (die ersten 600 Zeichen), und der Schlüssel bindet sie vollständig per SHA-256. |
+| `list_flows` | Die Flows, die diese Anmeldung hier starten darf, mit Beschreibung und Eingabeschema. |
+| `flow_status` | Stand, Fortschritt, Dateien und Ergebnisse eines eigenen Auftrags. Wem welcher Auftrag gehört, hält der Server im Speicher (30 Tage, 500 je Konto): Über den Proxy könnte sonst jede Person jeden Auftrag über seine id lesen. Ein Neustart vergisst die Zuordnung, und die Antwort sagt das. |
+| `cancel_flow` | Bricht einen eigenen laufenden Auftrag ab, ohne Bestätigung. Was er bis dahin geschrieben hat, bleibt. |
 
 **Löschen ist hier endgültig.** `recycle=true` wird immer mitgeschickt, das Repository behält also möglicherweise eine Archivkopie — eine personenbezogene Archivabfrage fand einen gelöschten Knoten aber nur einmal und Minuten später für denselben Knoten nichts mehr. Wiederherstellbarkeit ließ sich damit nicht zeigen. Die Werkzeuge sagen deshalb, dass sich die Löschung über diesen Server nicht rückgängig machen lässt, und versprechen keine Wiederherstellung. Material aus einer Sammlung herauszunehmen (`remove_from_collection`) ist etwas anderes und lässt das Material unangetastet. Die vier Start-Skripte (`dev`, `dev:http`, `start`, `start:http`) laden eine vorhandene `.env` über Nodes `--env-file-if-exists`; `docker compose` liest sie ohnehin. `npm test` bewusst nicht — die Testsuite darf nicht von einer lokalen Datei abhängen.
 
@@ -980,6 +1045,10 @@ lesbar) oder `"json"` (strukturiert, leichter zu parsen). Tools der Suchfamilie
 hängen zusätzlich einen `_queryMeta`-Textteil an, der die ausgeführte Query, die
 Filter, die Paginierung und einen `searchUrl`-Rücklink trägt — für Konsumenten,
 die die Suche rekonstruieren wollen.
+
+Ein fehlgeschlagener Aufruf antwortet mit `isError: true` und
+`structuredContent.error.code` (z. B. `upstream_busy` mit `retryAfter`, `not_found`,
+`auth_required`); siehe [docs/ERROR-CODES.md](docs/ERROR-CODES.md).
 
 `_queryMeta` kann zwei weitere optionale Blöcke tragen:
 
@@ -1011,7 +1080,7 @@ Die gemeinsame `FormattedNode`-Struktur (Ausgabe aller inhaltszurückgebenden To
   previewIsIcon: boolean;           // true = generic mediatype icon, not a real thumbnail
   mimeType: string;                 // e.g. "application/pdf", else ""
   fileSize: number;                 // bytes (0 for nodes without binary content)
-  license: string;                  // label, e.g. "CC BY-SA 4.0"
+  license: string;                  // label, e.g. "CC BY-SA"
   publisher: string;
   nodeType: 'collection' | 'content';
   topicPageUrl: string;             // set when ccm:page_config_ref is present
@@ -1068,12 +1137,11 @@ unten). Ein Serverless-Deployment-Ziel gibt es nicht.
 docker compose up -d --build          # Build + Start im Hintergrund (empfohlen)
 # oder ohne Compose:
 docker build -t edu-sharing-mcp .
-docker run -p 3000:3000 edu-sharing-mcp        # prod default
+docker run -p 3000:3000 -e REPOSITORY_URL=https://repository.example.org/edu-sharing edu-sharing-mcp  # REPOSITORY_URL hat keine Vorgabe
 # → http://localhost:3000/mcp  ·  /health  ·  /api/*  ·  /launcher.html
 ```
 
-Das Image bündelt die gebauten Widgets (`dist-widgets/`) und den öffentlichen
-Launcher + die Skills (`public/`), läuft als Nicht-Root-Benutzer `node`, fixiert
+Das Image bündelt die gebauten Widgets (`dist-widgets/`), die gemeinsamen Seiten (`public/`) und die Profile samt WLO-Launcher und Skills (`profiles/`), läuft als Nicht-Root-Benutzer `node`, fixiert
 das Basis-Image per Digest und hat einen `HEALTHCHECK` auf `/health`.
 
 **SSE und der Reverse-Proxy.** Das Image nutzt standardmäßig echtes
@@ -1091,11 +1159,17 @@ steht in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Jede Compose-Einstellung is
 über eine `.env`-Datei (automatisch geladen) überschreibbar, ohne die getrackte
 Compose-Datei zu editieren.
 
+### Kubernetes und geordnetes Beenden
+
+Für Kubernetes gibt es ein Helm-Chart in [`deploy/helm/edusharing-mcp/`](deploy/helm/edusharing-mcp/README.md). Es läuft **bewusst mit einem Replikat** (Strategie `Recreate`, kein Autoscaler): Bestätigungsschlüssel, freigegebene Batch-Pläne, der Skill-Registry-Cache und die Rate-Limiter liegen im Prozessspeicher, und die Zugangsregistry ist eine einzelne JSON-Datei. Zugangsdaten kommen ausschließlich aus einem vorhandenen Secret (`config.existingSecret`), nie aus `values.yaml`; jede nicht geheime Variable, die `docker-compose.yml` durchreicht, lässt sich unter `config` setzen.
+
+Bei `SIGTERM` nimmt der Server keine Verbindungen mehr an und lässt laufende Anfragen **und** laufende Werkzeugaufrufe bis zu 70 s zu Ende laufen (`SHUTDOWN_GRACE_MS`, `src/server/shutdown.ts`). Die Karenzzeit der Plattform muss darüber liegen: `stop_grace_period: 75s` in `docker-compose.yml`, `terminationGracePeriod: 90` im Chart. Einzelheiten: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §5.1 und §6a.
+
 ### Lokal
 
 ```bash
 npm install && npm run build
-node dist/http.js                                                        # prod default
+node dist/http.js                                                        # startet nicht: REPOSITORY_URL hat keine Vorgabe
 REPOSITORY_URL=https://repository.example.org/edu-sharing node dist/http.js
 ```
 
@@ -1121,7 +1195,7 @@ REPOSITORY_URL=https://repository.example.org/edu-sharing node dist/http.js
   Sitzungsspeicher, App-Signatur, nur OAuth), samt dem, was das Konzept
   **nicht** schützt.
 - [`docs/INTEGRATION.md`](docs/INTEGRATION.md) — **die Übergabe für das Team und
-  für Chatbot-Entwicklung**: alle 42 Werkzeuge gruppiert, jede von außen
+  für Chatbot-Entwicklung**: alle Werkzeuge gruppiert, jede von außen
   aufrufbare Adresse (MCP, REST, Seiten, OAuth) und das Verhalten, das eine
   Integration kennen muss — Lizenzfilter, Offenlegungs-Felder, zweistufiges
   Schreiben, Grenzen, und was es bewusst nicht gibt.
@@ -1189,21 +1263,58 @@ Rückfallebene kosten.
   eingebautes `fetch`.
 - **Monitoring & Logging:** `GET /health` (HTTP-Modus) gibt `200` mit einem kleinen
   JSON-Status zurück — nutzen Sie es für Uptime-Monitoring; der Docker-`HEALTHCHECK`
-  zielt darauf. Für „ist WLO erreichbar“ (Upstream, nicht Proxy) verwenden Sie das
-  `health_check`-Tool. Logs sind strukturierte JSON-Zeilen auf **stderr**
-  (`ts`, `level`, `name`, `msg` + Felder); stdout ist für das MCP-stdio-Framing
-  reserviert.
+  zielt darauf. `GET /ready` beantwortet, ob das Repository erreichbar ist: `200`
+  `{"status":"ready","upstream":"ok",…}` oder `503` `{"status":"not_ready",
+  "upstream":"unreachable"|"slow","retryAfter":…}` mit `Retry-After`. Das
+  Repository wird höchstens alle 30 s gefragt, wie oft `/ready` auch aufgerufen
+  wird, und ein Aufrufer wartet höchstens 5 s. Innerhalb einer MCP-Sitzung
+  beantwortet das `health_check`-Tool dieselbe Frage. Jede HTTP-Antwort trägt
+  `X-Content-Type-Options: nosniff` und `Referrer-Policy: no-referrer`. Logs sind
+  strukturierte JSON-Zeilen (`timestamp`, `level`, `service`, `message` +
+  Felder): im HTTP-Modus auf **stdout**, wo eine Container-Plattform sie
+  einsammelt, unter stdio auf **stderr**, weil stdout dort das MCP-Framing trägt.
+  Adressen, Kontonamen und Suchwörter erscheinen als Pseudonyme, außer mit
+  `LOG_PERSONAL_DATA=plain`.
+- **OpenAPI:** `GET /openapi.yaml` beschreibt die öffentliche HTTP-Fläche (REST,
+  Zugangsblöcke, OAuth, Seiten; nicht die MCP-Werkzeuge — deren Vertrag ist
+  `tools/list`), gekürzt auf das, was DIESE Instanz bedient: eine Route, die ihr
+  Profil nicht tragen kann, eine Seite, die sie nicht mitbringt, und die
+  Zugangsblock- und OAuth-Endpunkte, solange sie nicht eingerichtet sind, fehlen.
+  Quelle: `docs/openapi.yaml`; ihre Pfade hält `tests/rest/openapi.test.ts` mit
+  dem Code gleich.
+- **Metriken:** `GET /metrics` liefert Prometheus-Text — auf dem öffentlichen
+  Port nur mit `METRICS_TOKEN`, auf `INTERNAL_PORT` immer. Zähler und
+  Histogramme (alle `edusharing_mcp_*`): `http_requests_total{route,status}` und
+  `http_request_duration_seconds{route}` je Routenklasse,
+  `tool_calls_total{tool,outcome}`, `tool_duration_seconds{tool}`,
+  `tool_errors_total{tool,code}` mit den Codes aus `docs/ERROR-CODES.md`,
+  `upstream_requests_total{outcome}` und `upstream_duration_seconds{outcome}` für
+  Aufrufe an das Repository. Messwerte: `edusharing_mcp_build_info{version}`, die
+  Speicher im Prozess (`skill_registry_cache_entries`, `confirm_tokens_held`, `plans_held`) und
+  die üblichen `process_*`/`nodejs_*`-Werte. Kein Label trägt einen Pfad, eine
+  Suchanfrage oder eine Person.
+- **Request-ID und Trace:** Jede HTTP-Antwort nennt ihre Anfrage in
+  `X-Request-Id` und ihren Trace in `X-Trace-Id` (beide auch cross-origin
+  lesbar), und jede Logzeile, die die Anfrage auslöst, trägt dieselben Werte als
+  `req`, `trace_id` und `span_id`. Eine eigene `X-Request-Id` des Aufrufers wird
+  übernommen, wenn sie ein schlichtes Token ist (8–64 Zeichen aus
+  `A-Za-z0-9._-`); ein B3-Trace des Aufrufers (`b3` oder
+  `X-B3-TraceId`/`X-B3-SpanId`, gültiges Hex) bleibt bestehen, sonst wird je
+  Anfrage einer begonnen. `x-client-trace-id` landet als `client_trace_id` im
+  Log. Der Trace geht als Unter-Span an das Repository weiter (`X-B3-*`,
+  `x-client-trace-id`) — nur dorthin, nie an Wikipedia oder den
+  Textextraktionsdienst.
 
 ## Architektur
 
 ```
 wlo-mcp-server/
 ├── src/
-│   ├── server.ts             # factory: registers all 46 tools (transport-agnostic)
-│   ├── tool-text.ts          # toolText(key): the words a tool advertises; text layers go on top
+│   ├── server.ts             # factory: registers all tools: 56 under WLO, 48 on stock, +4 with BAPI_FLOWS (transport-agnostic)
 │   ├── texts/
 │   │   └── tool-texts.ts     #   base catalog = the merge of every tools/**/<module>.texts.ts
 │   ├── tools/                # tool definitions, one folder per category; <module>.texts.ts beside each
+│   │   ├── tool-text.ts      #   toolText(key): the words a tool advertises; text layers go on top
 │   │   ├── shared.ts         #   _queryMeta, toolError, title fallbacks
 │   │   ├── search/           #   content-search (search_content, search_all), knowledge (search, fetch),
 │   │   │                     #   vocabulary (lookup_vocabulary, lookup_publishers)
@@ -1212,7 +1323,8 @@ wlo-mcp-server/
 │   │   ├── nodes/            #   node-details, node-relations, content-text, url-text
 │   │   ├── topic-pages/      #   topic-pages, topic-pages-present, topic-page-content
 │   │   ├── skills/           #   skills (search_skill, get_skill, …), skill-registry
-│   │   ├── curation/         #   the 14 write tools; curation-shared.ts holds the write gate
+│   │   ├── curation/         #   the 23 write tools; curation-shared.ts holds the write gate
+│   │   ├── bapi/             #   b-api flow tools (with BAPI_FLOWS)
 │   │   ├── external/         #   wikipedia (get_wikipedia_summary)
 │   │   └── system/           #   health (health_check), auth (auth_status)
 │   ├── services/             # business logic reused by tools + REST + widgets
@@ -1222,8 +1334,10 @@ wlo-mcp-server/
 │   │   ├── publishers.ts     #   lookupPublishers (facet-based counts)
 │   │   ├── related.ts        #   getRelatedContent
 │   │   ├── stats.ts          #   getCollectionStats
-│   │   ├── skills.ts         #   findSkills (list + rank + fetch raw Markdown)
-│   │   └── topic-page.ts     #   resolveTopicPageSwimlanes
+│   │   ├── skills.ts         #   searchSkills, searchSkillsDetailed, readSkillText, getSkill
+│   │   ├── topic-page.ts     #   resolveTopicPageSwimlanes
+│   │   ├── write/            #   the shared write pipeline (gate → fields → change-set → confirm → verify)
+│   │   └── bapi/             #   b-api job bookkeeping
 │   ├── apps/                 # OpenAI Apps-SDK seam + widgets
 │   │   ├── register.ts       #   registerMcpTool (outputSchema/annotations/_meta.ui)
 │   │   ├── tool-defaults.ts  #   applyReadOnlyToolDefaults: noauth _meta + required hints + status, on every tool
@@ -1232,26 +1346,22 @@ wlo-mcp-server/
 │   │   ├── resources.ts      #   ui:// widget resources (loads dist-widgets/)
 │   │   ├── instructions.ts   #   server instructions block
 │   │   └── widgets/          #   vanilla-TS widgets (esbuild → dist-widgets/*.html)
-│   ├── vocabs.ts             # label ↔ URI mappings (6 vocabularies)
-│   ├── vocabs-hochschule.ts  # university-subject URI→label (display-only; NOT in resolveVocab)
-│   ├── vocab-suggest.ts      # fuzzy vocab suggestions (levenshtein, ≤2 edits)
-│   ├── repo-api.ts            # barrel re-export of the edu-sharing REST client
-│   ├── repo-config.ts         #   env config + shared types + repoFetch + DISPLAY_PROPS
-│   ├── repo-search.ts         #   search endpoints (ngsearch, collection keyword search)
-│   ├── repo-node.ts           #   node endpoints (children/metadata/text/download/breadcrumb) + URL builders
-│   ├── topic-page-api.ts     # topic-page discovery (page_variant search, variant→collection)
-│   ├── topic-page-structure.ts # one page's content: variant → swimlanes
-│   ├── wikipedia-api.ts      # Wikipedia REST summary client (search title fallback)
-│   ├── wikipedia-relevance.ts # picks which fuzzy candidate the query is about
-│   ├── reranker.ts           # RRF-Merge + Quality-Scoring (pure)
-│   ├── query-expand.ts       # Query → gewichtete Backend-Varianten (Synonyme, Stoppwörter)
-│   ├── node-match.ts         # lokales Node-Matching (Text + Kriterien) für /children-Fallbacks
-│   ├── text-bm25.ts          # Okapi BM25 über einen kleinen In-Memory-Korpus (pure)
-│   ├── formatter.ts          # EduNode → FormattedNode → markdown / json
-│   ├── logger.ts             # minimal structured JSON logger (stderr only)
-│   ├── rate-limit.ts         # in-memory per-IP rate limiter + client-IP resolution
-│   ├── read-body.ts          # bounded request-body reader (413 support)
-│   ├── mcp-transport.ts      # Streamable-HTTP-Transport-Optionen (MCP_SSE → JSON vs SSE)
+│   ├── auth/                 # credentials: access block, OAuth, ticket exchange, registry, b-api delegation
+│   ├── profile/              # metadata profile loader (profiles/<id>.json), snapshots, text layers
+│   ├── vocabs/               # label ↔ URI tables (vocabs*.ts), fuzzy suggestions (vocab-suggest.ts), filter-criteria.ts
+│   ├── repo/                 # edu-sharing REST client
+│   │   ├── repo-api.ts       #   barrel re-export of the client
+│   │   ├── repo-config.ts    #   env config + DISPLAY_PROPS
+│   │   ├── repo-fetch.ts     #   repoFetch + the credential boundary (timeout, auth only to the repository host)
+│   │   ├── repo-search.ts    #   search endpoints (ngsearch, collection keyword search)
+│   │   ├── repo-node.ts      #   node endpoints (children/metadata/download/breadcrumb) + URL builders
+│   │   └── repo-node-text.ts #   stored full text (/textContent) + byte-capped anonymous download
+│   ├── topic-page/           # topic pages: discovery (-api), one page's swimlanes (-structure), variant projection (-variant), config document (-config), title rule (-title)
+│   ├── external/             # wikipedia-api.ts, wikipedia-relevance.ts, text-extraction-api.ts
+│   ├── ranking/              # reranker.ts (RRF + quality score), query-expand.ts, result-dedupe.ts
+│   ├── nodes/                # node-match.ts (local matching), formatter.ts (EduNode → FormattedNode → markdown / json), node-access.ts
+│   ├── text/                 # text-bm25.ts (Okapi BM25, pure), text-cap.ts, text-sanitize.ts
+│   ├── server/               # capabilities.ts, logger.ts, rate-limit.ts, read-body.ts, mcp-transport.ts, request-url.ts, concurrency.ts (mapPool), url-safety.ts, shutdown.ts, …
 │   ├── rest/                 # public read-only REST layer (GET /api/*) over the services
 │   │   ├── validate.ts       #   input validation (query/nodeId/id-count caps, int clamp, fields)
 │   │   ├── project.ts        #   field projection for /api/{search,collection} (?fields=)
@@ -1262,23 +1372,22 @@ wlo-mcp-server/
 │   │   └── static.ts         #   resolveStaticRoute (pure) + handleStaticRequest (serves /launcher.html)
 │   ├── stdio.ts              # entry: stdio transport
 │   └── http.ts               # entry: Streamable HTTP (CORS, rate/body limits, routing)
-├── public/                   # static assets served by http.ts
-│   ├── launcher.html         #   bilingual prompt launcher (self-contained; GET /launcher.html, GET /)
-│   ├── bookmarklet.md        #   selection → launcher bookmarklet (install docs, DE/EN)
-│   └── skills/               #   AI-app skills served raw via GET /api/skills/<id>
+├── public/                   # shared static pages (templates with {{REPOSITORY_NAME}}) served by http.ts
+├── profiles/                 # metadata profiles (<id>.json), vocabulary snapshots
+│   └── pages/wlo/            #   WLO instance pages: launcher.html, bookmarklet.md, llms.txt, skills/ (served raw via GET /api/skills/<id>)
 ├── tests/                    # offline unit/smoke tests (node:test): npm test
 │   ├── <gruppen>/             #   gruppiert wie der Code: tools/<category>, services, auth, apps, rest, … (docs/ARCHITECTURE.md §11)
 │   ├── fetchMock.ts          #   the in-memory MCP client + upstream fetch stub every tool test uses
 │   └── netguard.mjs          #   fails any unmocked non-loopback fetch — enforces "no network required"
 ├── scripts/                  # tooling (not shipped): run-tests.mjs (npm test), vocab generation, measurements
-├── docs/                     # DEPLOYMENT.md, PRIVACY.md, TOOLS.md, apps-sdk-submission-checklist.md, apps-sdk-golden-prompts.md, plans/
+├── docs/                     # ARCHITECTURE.md, AUTH.md, AUTH-CONCEPT.md, DEPLOYMENT.md, ERROR-CODES.md, INTEGRATION.md, PRIVACY.md, PROFILES.md, SKILLS.md, TOOLS.md, apps-sdk-*.md, plans/
 ├── Dockerfile · docker-compose.yml · .dockerignore · .env.example
 ```
 
 **Datenfluss:** Transport-Einstieg (`stdio.ts` / `http.ts`) →
 `createMcpServer()` (`server.ts`) → ein Tool-Handler (`tools/*`) →
-`repo-api.ts`/`topic-page-api.ts` (alle Upstream-Aufrufe über `repoFetch`) →
-`reranker.ts` + `formatter.ts` → Tool-Ergebnis. Abhängigkeiten zeigen nach innen;
+`repo/repo-api.ts`/`topic-page/topic-page-api.ts` (alle Upstream-Aufrufe über `repoFetch`) →
+`ranking/reranker.ts` + `nodes/formatter.ts` → Tool-Ergebnis. Abhängigkeiten zeigen nach innen;
 es gibt keine zirkulären Importe.
 
 ### Bibliotheks-Funktionen
@@ -1295,9 +1404,9 @@ Codes), gruppiert nach Modul.
 | `getCollectionContents` | Kinder (Inhalte / Sub-Sammlungen) eines Knotens |
 | `getChildCollections` | Direkte Sub-Sammlungen (`filter=folders`) |
 | `getNodeMetadata` / `getNodesMetadata` | Metadaten für einen / mehrere Knoten |
-| `getNodeTextContent` | Gespeicherter Volltext eines Knotens |
+| `getNodeTextContent` | Gespeicherter Volltext eines Knotens (`repo/repo-node-text.ts`) |
 | `getNodeParents` | Eltern-Knoten eines Knotens |
-| `repoFetch` | `fetch`-Wrapper, der den Upstream-Timeout erzwingt |
+| `repoFetch` | `fetch`-Wrapper, der den Upstream-Timeout erzwingt (`repo/repo-fetch.ts`, die Zugangsdaten-Grenze) |
 | `sanitizeRepositoryUrl` | Eine Repository-URL-Eingabe normalisieren |
 | `buildTopicPageUrl` / `buildRenderUrl` | Frontend-Links bauen |
 | `appendPropertyFilter` | Die wiederholten `propertyFilter`-Params anhängen |
@@ -1321,44 +1430,45 @@ Codes), gruppiert nach Modul.
 
 | Funktion | Modul | Was sie tut |
 |---|---|---|
-| `enhancedSearch` | `reranker.ts` | Multi-Query-Expansion + RRF + Quality-Score |
-| `rerankNodes` | `reranker.ts` | Bereits geladene Knoten nach Relevanz umsortieren |
-| `sortByTitle` | `reranker.ts` | Deterministische alphabetische Sortierung |
-| `formatNode` / `formatNodes` | `formatter.ts` | `EduNode` → `FormattedNode` |
-| `renderToText` / `renderToJson` | `formatter.ts` | `FormattedNode` → Markdown / JSON |
-| `resolveFacetCounts` | `formatter.ts` | Facetten-Gruppen → gelabelte Zähler nach Filtername |
-| `resolveVocab` | `vocabs.ts` | Label → URI |
-| `labelFromUri` | `vocabs.ts` | URI → Label |
-| `listVocab` | `vocabs.ts` | Einträge eines Vokabulars auflisten |
+| `enhancedSearch` | `ranking/reranker.ts` | Multi-Query-Expansion + RRF + Quality-Score |
+| `rerankNodes` | `ranking/reranker.ts` | Bereits geladene Knoten nach Relevanz umsortieren |
+| `sortByTitle` | `ranking/reranker.ts` | Deterministische alphabetische Sortierung |
+| `formatNode` / `formatNodes` | `nodes/formatter.ts` | `EduNode` → `FormattedNode` |
+| `renderToText` / `renderToJson` | `nodes/formatter.ts` | `FormattedNode` → Markdown / JSON |
+| `resolveFacetCounts` | `nodes/formatter.ts` | Facetten-Gruppen → gelabelte Zähler nach Filtername |
+| `resolveVocab` | `vocabs/vocabs.ts` | Label → URI |
+| `labelFromUri` | `vocabs/vocabs.ts` | URI → Label |
+| `listVocab` | `vocabs/vocabs.ts` | Einträge eines Vokabulars auflisten |
 
 **HTTP-Infrastruktur & Tool-Helfer**
 
 | Funktion | Modul | Was sie tut |
 |---|---|---|
-| `createRateLimiter` | `rate-limit.ts` | In-Memory-Rate-Limiter pro IP (festes Fenster) |
-| `clientKey` | `rate-limit.ts` | Client-IP auflösen (nutzt `X-Forwarded-For` bei `TRUST_PROXY`) |
-| `readBodyWithLimit` | `read-body.ts` | Request-Body begrenzt durch `MAX_BODY_BYTES` lesen |
-| `parseRequestUrl` | `request-url.ts` | Request-Target einmal parsen; `null`, wenn node:http annimmt, was `new URL()` ablehnt |
-| `log` | `logger.ts` | Strukturierter JSON-Logger (stderr) |
-| `buildFilterCriteria` | `filter-criteria.ts` | Deutsche Labels/Filter → Such-Kriterien |
+| `createRateLimiter` | `server/rate-limit.ts` | In-Memory-Rate-Limiter pro IP (festes Fenster) |
+| `clientKey` | `server/rate-limit.ts` | Client-IP auflösen (nutzt `X-Forwarded-For` bei `TRUST_PROXY`, Hops nur über `TRUSTED_PROXY_CIDRS`) |
+| `readBodyWithLimit` | `server/read-body.ts` | Request-Body begrenzt durch `MAX_BODY_BYTES` lesen |
+| `parseRequestUrl` | `server/request-url.ts` | Request-Target einmal parsen; `null`, wenn node:http annimmt, was `new URL()` ablehnt |
+| `log` | `server/logger.ts` | Strukturierter JSON-Logger (stdout im HTTP-Modus, stderr unter stdio) |
+| `buildFilterCriteria` | `vocabs/filter-criteria.ts` | Deutsche Labels/Filter → Such-Kriterien |
 | `queryMetaContent` | `tools/shared.ts` | Den `_queryMeta`-Block bauen |
 | `toolError` | `tools/shared.ts` | Loggen + einheitliches Tool-Fehlerergebnis bauen |
-| `mapPool` | `concurrency.ts` | Async-Map mit begrenzter Nebenläufigkeit (fehlertolerant) |
-| `pickThemePageTitle` | `tools/shared.ts` | Bester lesbarer Themenseiten-Titel |
+| `mapPool` | `server/concurrency.ts` | Async-Map mit begrenzter Nebenläufigkeit (fehlertolerant) |
+| `pickThemePageTitle` | `topic-page/topic-page-variant.ts` (re-exported from `tools/shared.ts`) | Bester lesbarer Themenseiten-Titel |
 | `matchSubjectPortal` | `tools/collections/browse.ts` | Fach-Name → zugehöriges Fachportal auflösen (getiert) |
 
 ## Entwicklung
 
 - `npm run build` — TypeScript-Kompilierung (strict).
 - `npm test` — Offline-Test-Suite (`node:test`), kein Netzwerk erforderlich; läuft einmal mit dem WLO-Profil und einmal mit dem Standardprofil `edu-sharing-default` (`docs/ARCHITECTURE.md` §11).
-- CI (`.github/workflows/ci.yml`) führt Build + Test auf Node 24 mit einem
-  Produktions-`npm audit`-Gate aus.
+- CI (`.gitlab-ci.yml`, für Merge Requests und `main`) führt Build, Typecheck, Lint
+  und Test auf Node 24 mit einem Produktions-`npm audit`-Gate aus.
 - Siehe **[CONTRIBUTING.md](CONTRIBUTING.md)** für Konventionen (Kommentarsprache,
   Test-Disziplin, Commit-Stil, Sicherheitsregeln).
 
 ## Weitere Dokumente
 
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — die Entwicklerkarte: Schichten, Nahtstellen, Invarianten und die gemessenen Randbedingungen, die eine Änderung einhalten muss (auf Englisch).
+- **[docs/ERROR-CODES.md](docs/ERROR-CODES.md)** — die Fehlercodes aller Werkzeuge, `outcomeOpen` bei Schreibwerkzeugen und `missing` bei Teilantworten (auf Englisch).
 - **[CHANGELOG.md](CHANGELOG.md)** — nennenswerte Änderungen.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Beitragsleitfaden.
 - **[PERFORMANCE.md](PERFORMANCE.md)** — Anmerkungen zum Performance-Design.

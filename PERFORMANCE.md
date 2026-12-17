@@ -46,7 +46,7 @@ dedicated, session-stateful `search_topic_pages`. Verified live: same query
 edu-sharing accepts field selection ONLY as a **repeated** `propertyFilter=` param
 (comma list → 0 properties). Instead of `-all-` (~59 properties/node), only the
 ~24 fields actually used are requested (`DISPLAY_PROPS` / for topic pages
-`TOPIC_PAGE_PROPS` in `topic-page-api.ts`). The `_DISPLAYNAME` label fields must be
+`TOPIC_PAGE_PROPS` in `src/topic-page/topic-page-variant.ts`). The `_DISPLAYNAME` label fields must be
 listed explicitly — they then come back correctly (verified).
 Retained "extras": `ccm:oeh_lrt(_DISPLAYNAME)`, `ccm:replicationsource(_DISPLAYNAME)`
 (= source, e.g. Klexikon), `ccm:author_freetext`.
@@ -268,7 +268,7 @@ curriculum received the whole thing and paid for all of it.
 **Change.** Every answer opens with the outline of the document's headings.
 Without a `query` the whole text follows, each main section capped on its own;
 with a `query` only the passages that answer it, ranked by BM25
-(`src/text-bm25.ts`) and each labelled with its heading path.
+(`src/text/text-bm25.ts`) and each labelled with its heading path.
 
 | call on the largest text (65 250 chars) | delivered | ms |
 |---|---|---|
@@ -291,12 +291,14 @@ characters first); and a whole section is too coarse (largest own-body section:
 16 317 characters).
 
 **Deliberately untouched:** `GET /api/compendium` and the `includeCompendium`
-bundling inside `search_content` still deliver the full text — they call
+bundling inside `search_all` still deliver the full text — they call
 `getCompendiumTexts` directly, which this change did not alter.
 
 ## Open optimization potential
 
-### O7 — In-process cache  *(NOT implemented)*
+### O7 — In-process cache  *(NOT implemented for search results)*
+Only the skill-registry cache (`src/services/skill-registry-cache.ts`) exists today;
+search results, node metadata and vocabulary are still uncached.
 **Largest remaining lever.** In its target deployment the server runs
 **persistently** (Docker on the vServer); only a per-request MCP server object is
 created and closed, the process itself stays up. An **in-process result cache**

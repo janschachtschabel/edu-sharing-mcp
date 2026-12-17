@@ -18,6 +18,8 @@ import { repoFetch, HEADERS } from '../../repo/repo-fetch.js';
 import { readJson } from '../../repo/read-json.js';
 import { log } from '../../server/logger.js';
 import { failureDetail } from './nodes.js';
+import { wroteNothing } from '../../repo/upstream-error.js';
+import { writeProperty } from '../../profile/profile.js';
 import { toRepositoryPath, type PreparedRequest } from './prepared-request.js';
 
 export type SuggestionStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
@@ -42,7 +44,53 @@ export interface SuggestionDraft {
 
 export type CreateOutcome =
   | { ok: true; suggestions: Suggestion[] }
-  | { ok: false; detail: string };
+  /**
+   * `open`: the repository may have stored proposals — a 5xx, or a 2xx whose
+   * body could not be read. A 4xx (and 429, which is not processed) is a
+   * refusal: nothing stored. `accepted`: the POST was answered 2xx and still
+   * named nothing usable — sent, and not verifiable.
+   */
+  | { ok: false; detail: string; open?: true; accepted?: true };
+
+/**
+ * Fields that hold SEVERAL values. A proposal carries exactly ONE, so for these
+ * it means "add this one", and a value the field already holds in any casing is
+ * no new proposal. Author and publisher are deliberately not here: a proposal
+ * for them is most often a corrected spelling, and adding it beside the old
+ * entry would keep the mistake it was meant to fix.
+ */
+export const HOLDS_SEVERAL: ReadonlySet<string> = new Set([
+  'cclom:general_keyword',
+  'cclom:general_language',
+  ...(['discipline', 'educationalContext', 'learningResourceType', 'userRole'] as const).flatMap(name => writeProperty(name) ?? []),
+]);
+
+const holds = (property: string, current: string[], value: string): boolean =>
+  HOLDS_SEVERAL.has(property)
+    // Case-insensitively, like the keyword merge: "mathematik" on a record
+    // tagged "Mathematik" is no new value.
+    ? current.some(v => v.toLowerCase() === value.toLowerCase())
+    : current.length === 1 && current[0] === value;
+
+/**
+ * The drafts worth filing: those whose value the record does not hold yet.
+ * Decided per VALUE — of two subjects proposed, the one already there is not a
+ * decision to put in front of anybody. The same value twice in one call is one
+ * decision, not two.
+ */
+export function newProposals(before: Record<string, string[]>, drafts: SuggestionDraft[]): SuggestionDraft[] {
+  const taken = new Map<string, string[]>();
+  return drafts.filter((d) => {
+    if (holds(d.propertyId, before[d.propertyId] ?? [], d.value)) return false;
+    const mine = taken.get(d.propertyId) ?? [];
+    const again = HOLDS_SEVERAL.has(d.propertyId)
+      ? mine.some(v => v.toLowerCase() === d.value.toLowerCase())
+      : mine.includes(d.value);
+    if (again) return false;
+    taken.set(d.propertyId, [...mine, d.value]);
+    return true;
+  });
+}
 
 /**
  * Everything this server proposes carries the same version tag. The parameter is
@@ -142,7 +190,7 @@ export async function createSuggestions(
     headers: HEADERS,
     body: JSON.stringify(drafts),
   });
-  if (!res.ok) return { ok: false, detail: await failureDetail(res) };
+  if (!res.ok) return { ok: false, detail: await failureDetail(res), ...(wroteNothing(res.status) ? {} : { open: true as const }) };
 
   const body = await readJson<unknown>(res, 'createSuggestions');
   if (body === null) {
@@ -151,6 +199,8 @@ export async function createSuggestions(
     return {
       ok: false,
       detail: 'Das Repository hat die Vorschläge angenommen, aber keine verwertbare Antwort zurückgegeben.',
+      open: true,
+      accepted: true,
     };
   }
   const suggestions = parseSuggestions(body);

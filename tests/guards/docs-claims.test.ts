@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { connectedClient } from '../fetchMock.js';
 import { registerSkillTools } from '../../src/tools/skills/skills.js';
 import { wloTest } from '../profile-scope.js';
+import { ERROR_CODES } from '../../src/services/failure-code.js';
 
 const root = new URL('../../', import.meta.url);
 
@@ -306,6 +307,11 @@ wloTest('no document states a tool count the server contradicts', async () => {
     // rather than a typo.
     [/(?:same )?(\d+)\s+(?:public tools|öffentlichen Werkzeuge)/gi, total, 'anonymous callers see every tool'],
     [/(\d+) Tools —[^\n]*get_skill_for_task/gi, oneTool, 'one-tool mode drops exactly one tool'],
+    // "All N" is a claim of completeness, and both READMEs carried "all 42
+    // tools" for months after the list had grown past it.
+    [/\ball (\d+) tools\b/gi, total, 'a claim about every tool'],
+    [/\balle (\d+) Werkzeuge\b/gi, total, 'a claim about every tool (German)'],
+    [/On top of those (\d+) sit/g, readTools, 'read tools the curation tools sit on'],
   ];
 
   const wrong: string[] = [];
@@ -432,3 +438,13 @@ wloTest('the READMEs document no parameter the schema does not have', async () =
   }
   assert.deepEqual(wrong, [], 'a documented parameter that does not exist makes the tool call fail');
 });
+
+test('the error-code reference lists exactly the codes a tool can answer with', () => {
+  const doc = readFileSync(new URL('../../docs/ERROR-CODES.md', import.meta.url), 'utf8');
+  // The catalogue table of §2: one row per code, the code in backticks first.
+  const section = doc.slice(doc.indexOf('## 2. The codes'), doc.indexOf('## 3.'));
+  const documented = [...section.matchAll(/^\| `([a-z_]+)` \|/gm)].map(m => m[1]).sort();
+  assert.deepEqual(documented, [...ERROR_CODES].sort(),
+    'docs/ERROR-CODES.md §2 and ERROR_CODES (services/failure-code.ts) must name the same codes');
+});
+

@@ -152,14 +152,38 @@ export function unsupportedParamNotice(
   hiddenParams: readonly string[],
   caps: Capabilities = capabilitiesOf(),
 ): string | null {
-  if (hiddenParams.length === 0 || !args || typeof args !== 'object') return null;
+  const lines = unsupportedParamNotices(args, hiddenParams, caps).map(({ param, capability }) =>
+    toolText('profile.unsupportedParam', { param, feature: featureText(capability) }));
+  return lines.length ? lines.join('\n') : null;
+}
+
+/** Code of a notice for a parameter whose capability the instance lacks. */
+export const CAPABILITY_MISSING = 'capability_missing';
+
+/** One ignored enrichment parameter, as `structuredContent.notices` carries it. */
+export interface CapabilityNotice {
+  code: typeof CAPABILITY_MISSING;
+  param: string;
+  capability: Capability;
+}
+
+/**
+ * The parameters behind `unsupportedParamNotice`, one entry each — the same
+ * selection, so the text block and `structuredContent.notices` cannot name
+ * different parameters.
+ */
+export function unsupportedParamNotices(
+  args: unknown,
+  hiddenParams: readonly string[],
+  caps: Capabilities = capabilitiesOf(),
+): CapabilityNotice[] {
+  if (hiddenParams.length === 0 || !args || typeof args !== 'object') return [];
   const asked = hiddenParams.filter(p => {
     const v = (args as Record<string, unknown>)[p];
     return v !== undefined && v !== null && v !== false && v !== '';
   });
-  const lines = unavailableParams(asked, caps).map(param =>
-    toolText('profile.unsupportedParam', { param, feature: featureText(paramCapability(param)!) }));
-  return lines.length ? lines.join('\n') : null;
+  return unavailableParams(asked, caps).map(param =>
+    ({ code: CAPABILITY_MISSING, param, capability: paramCapability(param)! }));
 }
 
 /**

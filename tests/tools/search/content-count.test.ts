@@ -104,7 +104,7 @@ test('a busy repository is upstream_busy, not upstream_error', async () => {
     { queries: [{ id: 'p1', query: 'voll' }] },
     word => (word === 'voll' ? { status: 429, json: {} } : undefined),
   );
-  assert.deepEqual(sc.missing, [{ part: 'p1', code: 'upstream_busy' }]);
+  assert.deepEqual(sc.missing, [{ part: 'p1', code: 'upstream_busy', retryAfter: 10 }], 'a busy part says how long to wait');
 });
 
 test('bounds: at most 30 queries and top 3, enforced by the schema', async () => {

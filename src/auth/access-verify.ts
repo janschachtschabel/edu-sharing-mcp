@@ -21,6 +21,7 @@
  * German error text: these strings reach a person on the access pages.
  */
 
+import { logAccount, logAddress } from '../server/log-privacy.js';
 import { decodeAccessToken, type AccessPayload } from './access-token.js';
 import {
   runWithCredential,
@@ -30,7 +31,6 @@ import {
 import { checkIdentity, type Identity } from './identity.js';
 import { log } from '../server/logger.js';
 import type { DistinctValueLimiter } from '../server/rate-limit.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 import { REPOSITORY_NAME } from '../server/server-identity.js';
 
 /** Everything both callers need from a verified block. */
@@ -71,7 +71,7 @@ export async function proveLogin(
   purpose: 'issuance' | 'revocation' | 'ticket-exchange',
 ): Promise<LoginProof> {
   if (deps.authAbuseLimiter.check(deps.ip, credential.header, now)) {
-    log.warn('too many distinct logins offered', { ip: deps.ip, purpose });
+    log.warn('too many distinct logins offered', { ip: logAddress(deps.ip), purpose });
     return { ok: false, reason: 'limited' };
   }
   const identity = await runWithCredential(credential, () => checkIdentity());
@@ -116,7 +116,7 @@ export async function verifyBlockLogin(
       return { ok: false, status: 429, error: 'Zu viele verschiedene Anmeldungen von dieser Adresse.' };
     }
     log.info('access request refused — credentials not accepted', {
-      label: sanitizeText(payload.u),
+      label: logAccount(payload.u),
       purpose,
     });
     return {

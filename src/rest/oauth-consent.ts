@@ -19,6 +19,8 @@
  * German user text on purpose: it is read by the person in front of the screen.
  */
 
+import { logAccount } from '../server/log-privacy.js';
+import { sendLoginFailure } from './auth-pages.js';
 import { issueAccessBlock } from '../auth/access-issue.js';
 import type { AuthKeys } from '../auth/access-token.js';
 import { ANONYMOUS_ACCESS_TOKEN, type AccessSupport } from '../auth/credential.js';
@@ -27,7 +29,6 @@ import { log } from '../server/logger.js';
 import { REPOSITORY_NAME } from '../server/server-identity.js';
 import { escapeHtml } from '../apps/widgets/shared/escape.js';
 import { isJsonContentType } from '../server/read-body.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 import { send, readJsonBody, type OAuthEndpointDeps, type OAuthReq, type OAuthRes } from './oauth-http.js';
 import { AUTHORIZE_ASSET, AUTH_CSP, sendAsset } from './static.js';
 
@@ -180,10 +181,7 @@ export async function grantConsent(
       { ip: deps.ip, authAbuseLimiter: deps.authAbuseLimiter, support },
       Date.now(),
     );
-  if (!outcome.ok) {
-    return send(res, outcome.status, { error: outcome.error },
-      outcome.status === 429 ? { 'Retry-After': '600' } : {});
-  }
+  if (!outcome.ok) return sendLoginFailure(res, outcome, deps.authAbuseLimiter, deps.ip);
 
   const code = deps.codeStore.mint({
     clientId: checked.request.clientId,
@@ -195,12 +193,11 @@ export async function grantConsent(
     label: outcome.label,
   }, Date.now());
 
-  // `sanitizeText` on the label like every other site that logs it: the logger's
-  // JSON encoding already closes line forging, so this is about the length cap
-  // and about the rule reading the same way everywhere it applies.
+  // The label is an account name, so it goes through `logAccount` like every
+  // other site that logs one: a pseudonym by default, sanitized when plain.
   log.info('authorization code issued', {
     client: checked.request.client.name,
-    label: sanitizeText(outcome.label),
+    label: logAccount(outcome.label),
   });
   return send(res, 200, { redirect: authorizationRedirect(checked.request, code) },
     { 'Cache-Control': 'no-store' });

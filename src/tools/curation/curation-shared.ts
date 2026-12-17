@@ -14,12 +14,12 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { validateField, applyLicenceDefaults, WRITABLE_FIELDS } from '../../services/write/fields.js';
+import { validateField, applyLicenceDefaults, WRITABLE_FIELDS, type RefusedValue } from '../../services/write/fields.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
 import { log } from '../../server/logger.js';
-import { toolError } from '../shared.js';
+import { codedErrorResult, toolError } from '../shared.js';
 import { renderChangeSet, hasSomethingToConfirm, type ChangeSet } from '../../services/write/change-set.js';
-import { mintToken, consumeToken } from '../../services/write/confirm.js';
+import { mintToken, consumeToken, TOKEN_TTL_MS } from '../../services/write/confirm.js';
 import { writeRefusal, mayPrepare } from '../../services/write/credential-gate.js';
 import type { PreparedRequest } from '../../services/write/prepared-request.js';
 import type { FieldWriteStatus } from '../../services/write/nodes.js';
@@ -27,7 +27,7 @@ import type { VerifyResult, MutationOutcome } from '../../services/write/verify.
 import { registerMcpTool, type ToolDef, type ToolResult } from '../../apps/register.js';
 import { OAUTH_SECURITY_SCHEMES } from '../../apps/tool-defaults.js';
 import { UNWRITABLE_PARAMS } from './curation-fields.js';
-import { isUpstreamTimeout } from '../../services/failure-code.js';
+import { isUpstreamTimeout, writeFailureFields, type ErrorCode } from '../../services/failure-code.js';
 
 /**
  * The `WWW-Authenticate` value a curation tool answers with when the caller may
@@ -78,9 +78,8 @@ export function registerCurationTool(
       const refusal = writeRefusal();
       if (refusal === null || (preparable && mayPrepare())) return def.handler(args, extra);
       return {
-        content: [{ type: 'text' as const, text: refusal }],
+        ...codedErrorResult('auth_required', refusal, { outcomeOpen: false }),
         _meta: { 'mcp/www_authenticate': [challenge] },
-        isError: true,
       };
     },
   });
@@ -93,10 +92,42 @@ export type CollectResult =
   | {
       ok: true;
       desired: Record<string, string[]>;
+      /** Properties of `desired` that came through an ADDING parameter (`buildChangeSet`'s `added`). */
+      added: string[];
       /** Accepted values worth a word of warning — shown with the preview. */
       notes: string[];
     }
-  | { ok: false; reasons: string[] };
+  | {
+      ok: false;
+      reasons: string[];
+      /** Per refused vocabulary value: the parameter, the value and the near entries. */
+      candidates: FieldCandidates[];
+    };
+
+/** What a program reads to choose again without a vocabulary lookup. */
+export interface FieldCandidates { field: string; value: string; suggestions: string[] }
+
+/**
+ * One entry per refused value that has something near it, under the tool's
+ * PARAMETER name — the one place a validation refusal becomes candidates.
+ */
+export function candidatesOf(field: string, refused: RefusedValue[] | undefined): FieldCandidates[] {
+  return (refused ?? []).filter(r => r.suggestions.length > 0).map(r => ({ field, ...r }));
+}
+
+/** `candidates` only when there are some: the key says "there is something to choose from". */
+export function candidatesField(candidates: FieldCandidates[]): { candidates?: FieldCandidates[] } {
+  return candidates.length ? { candidates } : {};
+}
+
+/**
+ * A call that carries no key of any kind: it can only preview. The one fact
+ * `timeoutOrError` may rest "nothing was changed" on — a call WITH a key may
+ * have reached a write, whichever line the abort hit.
+ */
+export function isPreviewCall(params: Record<string, unknown>): boolean {
+  return !params['confirmToken'] && !params['continuationToken'] && !params['batchToken'];
+}
 
 /**
  * Turn the tool's parameters into validated repository properties.
@@ -104,10 +135,17 @@ export type CollectResult =
  * Collects ALL rejections rather than stopping at the first: someone who
  * mistyped two fields should learn both in one reply, not discover the second
  * after fixing the first.
+ *
+ * `addMap` names the parameters that ADD to a field instead of replacing it.
+ * They pass the SAME validation as their replacing sibling, and a call that
+ * gives both for one field is refused: which of the two was meant is not ours
+ * to guess, and the two write different lists.
  */
-export function collectDesired(params: Record<string, unknown>, map: ParamMap): CollectResult {
+export function collectDesired(params: Record<string, unknown>, map: ParamMap, addMap: ParamMap = {}): CollectResult {
   const desired: Record<string, string[]> = {};
+  const added: string[] = [];
   const reasons: string[] = [];
+  const candidates: FieldCandidates[] = [];
   const notes: string[] = [];
 
   for (const param of UNWRITABLE_PARAMS) {
@@ -117,30 +155,58 @@ export function collectDesired(params: Record<string, unknown>, map: ParamMap): 
     );
   }
 
-  for (const [param, property] of Object.entries(map)) {
+  const given = (param: string) => params[param] !== undefined && params[param] !== null;
+  for (const [param, property] of [...Object.entries(map), ...Object.entries(addMap)]) {
     const raw = params[param];
     if (raw === undefined || raw === null) continue;
+    if (param in addMap) {
+      const sibling = Object.keys(map).find(p => map[p] === property && given(p));
+      if (sibling) {
+        reasons.push(`„${sibling}“ (ersetzt) und „${param}“ (fügt hinzu) wurden für dasselbe Feld angegeben — bitte nur eines von beiden.`);
+        continue;
+      }
+      added.push(property);
+    }
     const input = Array.isArray(raw) ? raw.map(String) : [String(raw)];
     const result = validateField(property, input);
     if (!result.ok) {
       reasons.push(result.reason);
+      candidates.push(...candidatesOf(param, result.refused));
       continue;
     }
     desired[property] = result.values;
     if (result.note) notes.push(result.note);
   }
 
-  if (reasons.length > 0) return { ok: false, reasons };
-  return { ok: true, desired: applyLicenceDefaults(desired), notes };
+  if (reasons.length > 0) return { ok: false, reasons, candidates };
+  return { ok: true, desired: applyLicenceDefaults(desired), added, notes };
 }
 
-function textResult(text: string, isError = false): ToolResult {
-  return { content: [{ type: 'text' as const, text }], ...(isError ? { isError: true } : {}) };
+function textResult(text: string): ToolResult {
+  return { content: [{ type: 'text' as const, text }] };
 }
 
-/** A plain German error reply — the shape every curation refusal uses. */
-export function errorText(text: string): ToolResult {
-  return textResult(text, true);
+/**
+ * A write tool's error reply: a code, the German sentence, and `outcomeOpen` —
+ * whether the work may have happened anyway. Every write-tool error carries
+ * `outcomeOpen`, so a client never has to infer it from the missing field;
+ * false unless the caller says otherwise, because most refusals here happen
+ * before anything was sent.
+ */
+export function errorText(code: ErrorCode, text: string, extra: Record<string, unknown> = {}): ToolResult {
+  return codedErrorResult(code, text, { outcomeOpen: false, ...extra });
+}
+
+/**
+ * The reply for a write the repository answered with a failure. Code and
+ * `outcomeOpen` come from the failure's status (`writeFailureFields`): a 4xx
+ * other than 429 proves nothing was written, a 5xx or 429 does not.
+ *
+ * @param detail the failure as the write services phrase it (`HTTP <status>…`).
+ */
+export function writeFailedText(text: string, detail: string): ToolResult {
+  const { code, ...fields } = writeFailureFields(new Error(detail));
+  return codedErrorResult(code, text, fields);
 }
 
 /** A plain reply that reports something done. */
@@ -169,14 +235,39 @@ export { isUpstreamTimeout };
  *
  * @param context   what failed, as the plain-failure message's prefix.
  * @param whatIsOpen one German sentence naming the question the abort left open.
+ * @param opts.preview the call carried no key at all (`isPreviewCall`) — nothing
+ *   can have been written, so an abort there is reported as such.
  */
-export function timeoutOrError(context: string, err: unknown, whatIsOpen: string): ToolResult {
-  if (!isUpstreamTimeout(err)) return toolError(context, err);
+export function timeoutOrError(
+  context: string, err: unknown, whatIsOpen: string, opts: { preview?: boolean } = {},
+): ToolResult {
+  if (!isUpstreamTimeout(err)) {
+    const failed = toolError(context, err);
+    // The code stays toolError's (an accident stays `internal_error`); what a
+    // write adds is whether the work may have landed.
+    const { outcomeOpen, retryAfter } = writeFailureFields(err);
+    failed.structuredContent.error['outcomeOpen'] = outcomeOpen;
+    if (retryAfter !== undefined) failed.structuredContent.error['retryAfter'] = retryAfter;
+    return failed;
+  }
+  if (opts.preview) {
+    // A call without any key is a preview and never writes, so here — and only
+    // here — the outcome is NOT open: a program may simply repeat the call.
+    // With a key the abort may have hit a write, even one that had not started
+    // yet; saying "open" there is the safe side.
+    log.warn('preview aborted before an answer arrived', { context });
+    return errorText('timeout',
+      'Die Antwort des Repositories kam nicht rechtzeitig — beim Vorbereiten der Vorschau, vor jeder Änderung. ' +
+        'Es wurde nichts geändert. Bitte den Aufruf erneut ausführen.',
+      { outcomeOpen: false },
+    );
+  }
   log.warn('mutation aborted before an answer arrived', { context });
-  return errorText(
+  return errorText('timeout',
     `Die Antwort des Repositories kam nicht rechtzeitig. ${whatIsOpen} — der Abbruch trifft die Antwort, ` +
       'nicht die Arbeit. Der Vorgang kann also gewirkt haben. Bitte im Repository nachsehen, bevor er ' +
       'wiederholt wird.',
+    { outcomeOpen: true },
   );
 }
 
@@ -211,10 +302,10 @@ export function prependText(result: ToolResult, line: string): ToolResult {
   return { ...result, content: [{ type: 'text' as const, text: line }, ...result.content] };
 }
 
-export function rejectionReply(reasons: string[]): ToolResult {
-  return textResult(
+export function rejectionReply(reasons: string[], extra: Record<string, unknown> = {}): ToolResult {
+  return errorText('rejected',
     ['Die Angaben wurden nicht übernommen:', ...reasons.map(r => `- ${r}`)].join('\n'),
-    true,
+    { reasons, ...extra },
   );
 }
 
@@ -223,11 +314,28 @@ export function rejectionReply(reasons: string[]): ToolResult {
  * and hand back the key that authorises it. Nothing has been written.
  */
 export function previewReply(cs: ChangeSet, whatHappensNext: string, notes: string[] = []): ToolResult {
+  return previewWithKey(cs, whatHappensNext, notes).reply;
+}
+
+/**
+ * The preview of `previewReply` together with the key it minted and when that
+ * key expires (`null` when there was nothing to confirm, so nothing was minted).
+ *
+ * For a tool that builds `structuredContent` itself: a client may show that part
+ * instead of the text, and without the key in it the plan could never be
+ * confirmed. The key is the one the text prints — a second mint would be a key
+ * the person never saw. The reply itself stays text-only, because a
+ * `structuredContent` on it would hide its text in those same clients.
+ */
+export function previewWithKey(
+  cs: ChangeSet, whatHappensNext: string, notes: string[] = [],
+): { reply: ToolResult; key: { confirmToken: string; expiresAt: string } | null } {
   if (!hasSomethingToConfirm(cs)) {
-    return textResult(renderChangeSet(cs));
+    return { reply: textResult(renderChangeSet(cs)), key: null };
   }
-  const token = mintToken(cs);
-  return textResult(
+  const now = Date.now();
+  const token = mintToken(cs, now);
+  const reply = textResult(
     [
       'Bitte prüfen — bisher wurde nichts geändert:',
       '',
@@ -240,6 +348,7 @@ export function previewReply(cs: ChangeSet, whatHappensNext: string, notes: stri
       'Der Schlüssel gilt einmalig und zehn Minuten lang.',
     ].join('\n'),
   );
+  return { reply, key: { confirmToken: token, expiresAt: new Date(now + TOKEN_TTL_MS).toISOString() } };
 }
 
 /**
@@ -278,23 +387,23 @@ export function confirmOrExplain(token: string, cs: ChangeSet): ToolResult | nul
     case 'ok':
       return null;
     case 'expired':
-      return textResult(
+      return errorText('confirm_invalid',
         'Der Bestätigungsschlüssel ist abgelaufen (zehn Minuten). Bitte den Aufruf ohne confirmToken ' +
           'wiederholen, die Vorschau erneut prüfen und mit dem neuen Schlüssel bestätigen.',
-        true,
+        { reason: 'expired' },
       );
     case 'mismatch':
-      return textResult(
+      return errorText('confirm_invalid',
         'Der Bestätigungsschlüssel gehört zu einer anderen Änderung als der jetzt angeforderten — ' +
           'entweder wurden die Werte dazwischen verändert oder der Datensatz hat sich geändert. ' +
           'Es wurde nichts geschrieben. Bitte den Aufruf ohne confirmToken wiederholen und die neue Vorschau prüfen.',
-        true,
+        { reason: 'mismatch' },
       );
     default:
-      return textResult(
+      return errorText('confirm_invalid',
         'Der Bestätigungsschlüssel ist unbekannt oder wurde bereits benutzt — jeder Schlüssel gilt genau einmal. ' +
           'Es wurde nichts geschrieben. Bitte den Aufruf ohne confirmToken wiederholen.',
-        true,
+        { reason: 'unknown' },
       );
   }
 }
@@ -319,20 +428,23 @@ export function reportOutcome(
   const failedWrite = new Map(statuses.filter(s => !s.ok).map(s => [s.property, s.detail ?? '']));
   const stored: string[] = [];
   const failed: string[] = [];
+  const storedProps: string[] = [];
+  const notStoredProps: string[] = [];
 
   for (const change of cs.changes) {
     const label = change.label;
     const rejected = failedWrite.get(change.property);
     if (rejected !== undefined) {
       failed.push(`- ${label}: vom Repository abgelehnt (${rejected})`);
+      notStoredProps.push(change.property);
       continue;
     }
     // `verifyWrite` classifies every field of the change set, so an absent
     // outcome would mean the read-back and the plan disagreed — treat it like a
     // drop rather than quietly counting it as saved.
     const outcome = verified.outcomes[change.property] ?? 'dropped';
-    if (outcome === 'stored') stored.push(`- ${label}`);
-    else failed.push(`- ${label}: ${OUTCOME_NOTE[outcome]}`);
+    if (outcome === 'stored') { stored.push(`- ${label}`); storedProps.push(change.property); }
+    else { failed.push(`- ${label}: ${OUTCOME_NOTE[outcome]}`); notStoredProps.push(change.property); }
   }
 
   const lines: string[] = [];
@@ -343,7 +455,13 @@ export function reportOutcome(
   }
   if (lines.length === 0) lines.push('Es gab nichts zu ändern.');
 
-  return textResult(lines.join('\n'), failed.length > 0);
+  if (failed.length === 0) return textResult(lines.join('\n'));
+  // The read-back says field by field what landed, so the outcome is closed.
+  // A repository refusal gives its own code; a field it took and did not keep
+  // is the read-back disagreeing.
+  const firstRejection = [...failedWrite.values()][0];
+  const code = firstRejection !== undefined ? writeFailureFields(new Error(firstRejection)).code : 'write_unverified';
+  return errorText(code, lines.join('\n'), { stored: storedProps, notStored: notStoredProps });
 }
 
 /**
@@ -363,16 +481,18 @@ export function reportMutation(
     case 'ok':
       return plainText(done);
     case 'failed':
-      return errorText(`${context}: ${outcome.detail}`);
+      return writeFailedText(`${context}: ${outcome.detail}`, outcome.detail);
     case 'not_visible':
-      return errorText(
+      return errorText('write_unverified',
         `Die Anfrage wurde angenommen, im Datensatz ist die Änderung aber nicht zu sehen. ${outcome.detail} ` +
           'Bitte im Repository nachsehen, bevor der Vorgang wiederholt wird.',
+        { outcomeOpen: true },
       );
     default:
-      return errorText(
+      return errorText('write_unverified',
         'Die Anfrage wurde angenommen, ließ sich danach aber nicht überprüfen — ob sie gewirkt hat, ist damit ' +
           `offen. ${outcome.detail} Bitte den Datensatz direkt ansehen.`,
+        { outcomeOpen: true },
       );
   }
 }
@@ -383,10 +503,10 @@ export function reportMutation(
  */
 export function unverifiedReply(err: unknown): ToolResult {
   const detail = err instanceof Error ? err.message : String(err);
-  return textResult(
+  return errorText('write_unverified',
     `Die Änderung wurde abgeschickt, konnte danach aber nicht überprüft werden. Ob sie gespeichert ` +
       `wurde, ist damit offen — bitte den Datensatz direkt ansehen. (${detail})`,
-    true,
+    { outcomeOpen: true },
   );
 }
 

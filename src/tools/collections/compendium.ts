@@ -18,10 +18,12 @@ import { getCompendiumTexts, type CompendiumEntry } from '../../services/compend
 import { buildCompendiumView, type CompendiumView } from '../../services/compendium-view.js';
 import { COMPENDIUM_SECTION_MAX } from '../../repo/repo-config.js';
 import { oneLine } from '../../nodes/formatter.js';
-import { toolError } from '../shared.js';
+import { codedErrorResult, toolError } from '../shared.js';
 import { registerMcpTool } from '../../apps/register.js';
 import { toolText } from '../tool-text.js';
-import { contentTextSchema } from '../../apps/outputSchemas.js';
+import { contentTextSchema, withResolvedCollection } from '../../apps/outputSchemas.js';
+import type { MissingPart } from '../../services/failure-code.js';
+import { collectionArgSchema, withCollectionByName } from './collection-arg.js';
 
 const NO_TEXT = '_Kein Kompendiumstext hinterlegt._';
 
@@ -131,20 +133,23 @@ export function registerCompendiumTool(server: McpServer, readingWidgetUri?: str
     title: toolText('get_collection_text.title'),
     widgetUri: readingWidgetUri,
     description: toolText('get_collection_text.description'),
-    inputSchema: {
+    ...collectionArgSchema({
       nodeId: z.string().optional().describe(toolText('get_collection_text.param.nodeId')),
       nodeIds: z.array(z.string()).max(25).optional().describe(toolText('get_collection_text.param.nodeIds')),
       query: z.string().max(200).optional().describe(toolText('get_collection_text.param.query')),
       outputFormat: z.enum(['markdown', 'json']).optional().default('markdown')
         .describe(toolText('get_collection_text.param.outputFormat')),
-    },
-    outputSchema: contentTextSchema,
+    }, 'discipline'),
+    outputSchema: withResolvedCollection(contentTextSchema),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({
+      idParam: 'nodeId', disciplineParam: 'discipline',
+      hasId: params => Boolean(typeof params.nodeId === 'string' && params.nodeId.trim()) || (params.nodeIds?.length ?? 0) > 0,
+    }, async (params) => {
       try {
         const ids = [...(params.nodeId ? [params.nodeId] : []), ...(params.nodeIds ?? [])];
         if (ids.length === 0) {
-          return { content: [{ type: 'text' as const, text: 'Bitte nodeId oder nodeIds angeben.' }], isError: true };
+          return codedErrorResult('invalid_input', 'Bitte nodeId, nodeIds oder collection angeben.', {}, { json: params.outputFormat === 'json' });
         }
 
         // The caller's own text, not the repository's — but it is echoed into a
@@ -163,6 +168,9 @@ export function registerCompendiumTool(server: McpServer, readingWidgetUri?: str
         // the widget gates its "summarize this" buttons on nodeId, and those
         // are meaningless across several collections.
         const single = entries.length === 1 ? entries[0] : undefined;
+        // The unread collections as coded parts, beside the per-entry `unread`.
+        const unreadMissing: MissingPart[] = entries.flatMap(e => (e.unread
+          ? [{ part: e.nodeId, code: e.unread === 'unavailable' ? 'upstream_error' as const : e.unread }] : []));
         const structuredContent = {
           nodeId: single?.nodeId ?? '',
           title: single?.title ?? `Kompendiumstexte (${entries.length})`,
@@ -191,6 +199,7 @@ export function registerCompendiumTool(server: McpServer, readingWidgetUri?: str
               unmatchedTerms: unmatchedEverywhere(views),
             }
             : {}),
+          ...(unreadMissing.length ? { missing: unreadMissing } : {}),
           // No `reason`: the schema reserves it for "there is no text", and
           // there always is one here — a collection without prose still yields
           // the "_Kein Kompendiumstext hinterlegt._" line, which says so in the
@@ -216,14 +225,14 @@ export function registerCompendiumTool(server: McpServer, readingWidgetUri?: str
               : { ...base, compendiumText: view.sections.map(s => s.text).join('\n\n') };
           });
           return {
-            content: [{ type: 'text' as const, text: JSON.stringify({ entries: payload }) }],
+            content: [{ type: 'text' as const, text: JSON.stringify({ entries: payload, ...(unreadMissing.length ? { missing: unreadMissing } : {}) }) }],
             structuredContent,
           };
         }
         return { content: [{ type: 'text' as const, text: joined }], structuredContent };
       } catch (err) {
-        return toolError('Fehler beim Abruf des Kompendiumstextes', err);
+        return toolError('Fehler beim Abruf des Kompendiumstextes', err, { json: params.outputFormat === 'json' });
       }
-    },
+    }),
   });
 }

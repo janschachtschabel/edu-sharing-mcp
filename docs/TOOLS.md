@@ -1,11 +1,11 @@
 # edu-sharing MCP Server — Funktionsübersicht mit Chat-Triggern
 
-Vollständige Referenz des aktuell unterstützten Funktionsumfangs: **46 MCP-Tools**
-(32 lesende, 14 kuratierende), 4 interaktive Widgets und die öffentlichen
+Vollständige Referenz des aktuell unterstützten Funktionsumfangs: **56 MCP-Tools**
+(33 lesende, 23 kuratierende), 4 interaktive Widgets und die öffentlichen
 REST-Endpunkte — je mit dem besten Chat-Trigger (natürliche Formulierung, die
 das Tool/Widget auslöst).
 
-**Alle Aufrufenden sehen dieselbe Liste** — auch ohne Anmeldung. Die 14
+**Alle Aufrufenden sehen dieselbe Liste** — auch ohne Anmeldung. Die 23
 Kurations-Tools stehen immer in `tools/list`, deklarieren `oauth2` und
 **verweigern beim Aufruf**, solange keine schreibberechtigte Anmeldung vorliegt;
 die Antwort trägt dann die Aufforderung, mit der der Client die Anmeldung
@@ -13,15 +13,18 @@ startet. Umgestellt am 2026-08-05: sie zu verstecken war der Grund, warum die
 Anmeldung nie begann — ein Modell, das ein Werkzeug nie sieht, ruft es nie auf,
 also fordert nichts jemals eine Anmeldung an.
 
-Was die Liste tatsächlich verändert, sind nur zwei Schalter:
+Was die Liste tatsächlich verändert, sind diese Schalter und das Profil:
 
 | | Sichtbar |
 |---|---|
-| **Standard** | 46 Tools (`search_skill` + `get_skill` + `get_skill_registry`) |
-| **`SKILL_TOOL_MODE=one-tool`** | 46 Tools — `search_skill` ersetzt durch `get_skill_for_task`; `get_skill` bleibt |
+| **Standard** | 56 Tools (`search_skill` + `get_skill` + `get_skill_registry`) |
+| **`DISABLE_SKILL_SEARCH`** gesetzt | 55 Tools — ohne `search_skill` (wirkt nur im Standardmodus; `get_skill` und `get_skill_registry` bleiben) |
+| **`DISABLED_TOOLS`** (Namensliste) | jeweils ohne die genannten Tools |
+| **`SKILL_TOOL_MODE=one-tool`** | 56 Tools — `search_skill` ersetzt durch `get_skill_for_task`; `get_skill` bleibt |
 | **`DISABLE_UNSAFE_TOOLS`** gesetzt | jeweils **ohne** `get_url_text` |
 | **ohne `TEXT_EXTRACTION_URL`** | jeweils **ohne** `get_url_text` — es gibt dann keinen Dienst, der eine Adresse lesen könnte |
-| **`PROFILE=edu-sharing-default`** (Standard-edu-sharing) | 35 Tools, davon 13 zum Kuratieren: ohne die Skill-Werkzeuge, `get_collection_text`, `update_collection_text` und `lookup_publishers`, und ohne die Filter und Parameter, die das Profil nicht anbietet ([PROFILES.md](PROFILES.md)) |
+| **`BAPI_FLOWS`** gesetzt | jeweils **zusätzlich** `start_flow`, `list_flows`, `flow_status` und `cancel_flow` ([b-api-Aufträge](#b-api-aufträge-nur-mit-bapi_flows)) |
+| **`PROFILE=edu-sharing-default`** (Standard-edu-sharing) | 48 Tools, davon 22 zum Kuratieren: ohne die Skill-Werkzeuge (`search_skill`, `get_skill`, `get_skill_registry`), `get_collection_text`, `update_collection_text`, `lookup_publishers`, `find_content_by_url` und `get_url_text`, und ohne die Filter und Parameter, die das Profil nicht anbietet ([PROFILES.md](PROFILES.md)) |
 
 Die Zahlen in diesem Dokument gelten für das **WLO-Profil** (`PROFILE=wlo`) mit
 konfiguriertem Textextraktionsdienst. Welche Werkzeuge, Parameter und
@@ -41,7 +44,7 @@ gemeinsame Dienstkonto nur mit `ALLOW_SERVICE_WRITES`, anonym nie. Siehe
 
 ---
 
-## 1. Lesende MCP-Tools (32) — mit Chat-Trigger
+## 1. Lesende MCP-Tools (33) — mit Chat-Trigger
 
 ### Suchen & Finden
 | Tool | Funktion | Bester Chat-Trigger |
@@ -50,6 +53,7 @@ gemeinsame Dienstkonto nur mit `ALLOW_SERVICE_WRITES`, anonym nie. Siehe
 | `search_content` | Nur einzelne Materialien (Videos, Arbeitsblätter …); Filter für Fach, Stufe, Typ, Anbieter und **Lizenz** | *„Zeig mir ein Video zur Eiszeit für die 6. Klasse“* · *„nur CC-BY-Material zur Optik“* |
 | `search_collections` | Sammlungen/Themenseiten zu einem Thema | *„Gibt es eine WLO-Sammlung zum Klimawandel?“* |
 | `search_topic_pages` | Themenseiten suchen (liefert deren URLs/Varianten) | *„Welche WLO-Themenseiten gibt es zu Optik?“* |
+| `search_content_many` | Bis zu 8 Inhaltssuchen in einem Aufruf, je bis zu 5 Treffer in Kurzform — ein Material je Schritt eines Lernpfads | *„Such mir je ein Material für die fünf Schritte meiner Stunde zur Photosynthese“* |
 | `count_content_matches` | Zählt für bis zu 30 Anfragen zugleich, wie viele Inhalte passen — Grundlage einer Lückenanalyse | *„Zu welchen Punkten meiner Gliederung gibt es kaum Material?“* |
 | `find_content_by_url` | Gibt es zu diesen Web-Adressen schon einen Datensatz? (nur wo das Profil `search.sourceUrl` erklärt) | *„Ist diese Seite schon bei WLO erschlossen?“* |
 
@@ -81,9 +85,10 @@ gemeinsame Dienstkonto nur mit `ALLOW_SERVICE_WRITES`, anonym nie. Siehe
 > diesem Hinweis heißt es „nichts mit genau dieser Lizenz“, ohne ihn hat die
 > Suche selbst nichts gefunden.
 >
-> **Zweitens:** `OER` wird als fünf getrennte Suchen beantwortet. Auf Seite 2 und
+> **Zweitens:** `OER` wird als vier getrennte Suchen beantwortet (`CC_0`, `PDM`,
+> `CC_BY`, `CC_BY_SA`). Auf Seite 2 und
 > danach ist das Ergebnis deshalb keine Fortsetzung, sondern die zweite Seite
-> *jeder* der fünf Lizenzen — Material wiederholt sich, anderes wird
+> *jeder* der vier Lizenzen — Material wiederholt sich, anderes wird
 > übersprungen. Zum verlässlichen Weiterblättern die bereits gesehenen IDs über
 > `excludeNodeIds` mitgeben. Der Server weist im Ergebnis darauf hin.
 
@@ -323,7 +328,7 @@ Groß-/Kleinschreibung ist egal, deutsche Komposita treffen („Brechung" findet
 > flachste Überschriftenebene, die mehr als einmal vorkommt. Gemessen tragen
 > 10 von 10 Texten mit Überschriften ihren Titel in einer einzelnen H1 und ihre
 > 11–18 Inhaltsabschnitte in H2; ein Deckel „je H1“ hätte also jedes Dokument als
-> Ganzes gekappt. `GET /api/compendium` und `search_content` mit
+> Ganzes gekappt. `GET /api/compendium` und `search_all` mit
 > `includeCompendium` liefern unabhängig davon weiterhin den Volltext.
 
 ### Vokabular & Anbieter
@@ -338,7 +343,7 @@ Groß-/Kleinschreibung ist egal, deutsche Komposita treffen („Brechung" findet
 | `search_skill` | Passende WLO-Skills (Inhaltsart „KI-Skill") auflisten — nodeId, Titel, Beschreibung, Keywords; mit `collectionId` nur die Skills einer Sammlung, mit `discipline`/`educationalContext` die zu einem Fach bzw. einer Stufe verschlagworteten | *„Welche WLO-Skills passen zu meiner Aufgabe?“* · *„Welche Skills gibt es für Physik?“* |
 | `get_skill` | Die Anleitung (SKILL.md) zu einer nodeId laden — plus die Liste der weiteren Dateien des Skills (Name + nodeId, ohne Inhalt) | *(Folgeaufruf nach `search_skill`)* |
 | `get_skill_registry` | Die Skills nennen, die EINE Inhaltssammlung freigegeben hat — Katalog (Titel, nodeId, Beschreibung, Keywords) plus die Verwendungshinweise der Redaktion aus dem Registry-Dokument. Mit `context` nur die Skills eines Arbeitszusammenhangs samt dessen Anleitung | *„Welche Skills gelten für diese Sammlung?“* · *„Was darf ich hier verwenden?“* · *„Wie plane ich damit Unterricht?“* |
-| `get_skill_for_task` | Wählt den Skill selbst und liefert die Anleitung direkt — nur bei `SKILL_TOOL_MODE=one-tool` statt der beiden obigen | *„Gib mir die Anleitung für eine Vertretungsstunde“* |
+| `get_skill_for_task` | Wählt den Skill selbst und liefert die Anleitung direkt — nur bei `SKILL_TOOL_MODE=one-tool` statt `search_skill` (`get_skill` bleibt registriert) | *„Gib mir die Anleitung für eine Vertretungsstunde“* |
 | `auth_status` | Mit welchen Rechten der Server gerade liest — anonym, gemeinsames Dienstkonto oder persönliches Konto | *„Bin ich angemeldet?“* · *„Warum sehe ich diesen Inhalt nicht?“* |
 | `health_check` | Erreichbarkeit der WLO-API prüfen | *„Ist die WLO-Verbindung gerade erreichbar?“* |
 
@@ -419,7 +424,7 @@ Zwei Parameter greifen darauf zu:
 | `skillContext` | `get_collection_contents`, `search_within_collection`, `get_node_details`, `get_topic_page_content`, `get_related_content` | derselbe verengte Katalog **plus die Anleitung**, direkt am Sammlungstreffer |
 
 ```
-get_skill_registry(nodeId: "9e7a…", context: "Unterricht vorbereiten")
+get_skill_registry(collectionId: "9e7a…", context: "Unterricht vorbereiten")
 get_collection_contents(nodeId: "9e7a…", skillContext: "Material erschließen")
 ```
 
@@ -523,14 +528,14 @@ gleich `get_skill_registry` — das liest immer live.
 
 ---
 
-## 1b. Kuratierende MCP-Tools (14) — mit Chat-Trigger
+## 1b. Kuratierende MCP-Tools (23) — mit Chat-Trigger
 
-**Nur sichtbar mit Schreibrechten.** Wer anonym liest, sieht diese Tools gar
-nicht — und ein Modell kann nicht missbrauchen, was es nicht sieht. Jedes lehnt
-zusätzlich beim Aufruf ab, weil ein Host eine zwischengespeicherte Werkzeugliste
-ausliefern kann.
+**Für jeden Aufrufenden gelistet, beim Aufruf nur mit Schreibrechten.** Die
+Tools stehen auch anonym in `tools/list`; jedes lehnt den Aufruf ab, solange
+keine schreibberechtigte Anmeldung vorliegt, und die Antwort startet die
+Anmeldung (siehe oben).
 
-Drei Regeln gelten für **jedes** davon:
+Vier Regeln gelten für **jedes** davon:
 
 1. **Zwei Schritte, immer.** Der erste Aufruf ändert nichts, sondern zeigt eine
    Vorschau und gibt ein einmal verwendbares Bestätigungs-Token zurück. Erst der
@@ -559,18 +564,27 @@ Drei Regeln gelten für **jedes** davon:
 | Tool | Funktion | Bester Chat-Trigger |
 |---|---|---|
 | `update_content` | Datensatz ändern — Metadaten **und/oder den Inhalt** (`content`/`fileBase64` ersetzt die hinterlegte Datei; die alte Fassung bleibt in der Versionshistorie). Metadaten: Titel, Beschreibung, Schlagwörter (ergänzt, nicht ersetzt), Quell-URL, Sprache, Autor, Herausgeber, Lizenz, Inhaltstyp, Fach, Stufe, Zielgruppe, **Prüfergebnis einer maschinellen Qualitätsprüfung** (Sachrichtigkeit, Urheberrecht, Strafrecht, Persönlichkeitsrecht, Jugendschutz — nur die Maschinen-Werte, ein Mensch-Ergebnis wird abgelehnt) | *„Ergänze bei diesem Material das Fach Biologie und die Stufe Sek I“*, *„Trage ein, dass die Sachrichtigkeitsprüfung keine Auffälligkeiten ergeben hat“* |
+| `update_contents` | Metadaten vieler Datensätze mit **einer** Bestätigung ändern (bis zu 200). Direkt schreibbare Felder werden geschrieben und zurückgelesen; Felder, die redaktionell bestätigt werden müssen, werden als Vorschlag hinterlegt. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort | *„Setze bei diesen zwölf Materialien das Fach Physik“* |
 | `create_content` | Neuen Datensatz anlegen — **zwei Wege**: `url` für Material, das woanders liegt (prüft vorher auf ein Duplikat und nennt den vorhandenen), oder `content`/`fileBase64`, wenn der Datensatz den Inhalt **selbst tragen** soll (im Chat erstelltes Markdown, erzeugtes Bild). Bleibt ein **Entwurf** | *„Leg für diese Seite einen WLO-Datensatz an“* · *„Speichere dieses Arbeitsblatt in WLO“* |
 | `submit_content` | Einen vorhandenen Datensatz zur redaktionellen Prüfung einreichen — ein eigener Schritt, nie automatisch | *„Reiche diesen Datensatz zur Prüfung ein“* |
+| `submit_contents` | Viele Datensätze mit **einer** Bestätigung zur redaktionellen Prüfung einreichen (bis zu 200), mit einer gemeinsamen Notiz. Was schon zur Prüfung vorliegt, kommt als `already` zurück und wird nie ein zweites Mal eingereicht. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort | *„Reiche diese zwölf Datensätze zur Prüfung ein“* |
+| `attach_fulltext` | Einen Volltext (Markdown) im `textContent` eines Datensatzes OHNE Datei ablegen — zweistufig, mit Zurücklesen; ein Datensatz mit Datei, ein verlinkter Datensatz oder eine Sammlung wird abgelehnt | *„Lege diesen Text als Volltext an Datensatz X ab“* |
+| `attach_fulltexts` | Volltexte (Markdown) für viele Datensätze mit **einer** Bestätigung ablegen (bis zu 200 Einträge, zusammen 3 000 000 Bytes). Je Datensatz dieselben Regeln wie `attach_fulltext` (Datensatz mit Datei, verlinkter Datensatz oder Sammlung wird abgelehnt, zurückgelesen); die Vorschau zählt neu, ersetzt, unverändert und abgelehnt. Läuft in Abschnitten von ca. 40 s, `continuationToken` setzt ohne neue Bestätigung fort | *„Lege diese 30 Texte als Volltexte an die Datensätze ab“* |
 | `delete_content` | Datensatz löschen. Über diesen Server nicht rückgängig zu machen. Über die id einer **Sammlungs-Verknüpfung** verschwindet nur die Verknüpfung — der Datensatz bleibt; die Vorschau sagt, welcher Fall vorliegt | *„Lösche diesen Datensatz“* |
 
 ### Sammlungen pflegen
 | Tool | Funktion | Bester Chat-Trigger |
 |---|---|---|
 | `create_collection` | Sammlung anlegen (eine kuratierte Themenseite), oberste Ebene oder Untersammlung | *„Leg eine Sammlung ‚Bruchrechnung Klasse 6‘ an“* |
+| `create_collection_tree` | Einen ganzen Baum von Untersammlungen unter einer bestehenden Sammlung mit **einer** Bestätigung anlegen (bis zu 250 Knoten, Tiefe 4), je Knoten optional Beschreibung, Fach, Bildungsstufe und Schlagwörter. Eine gleichnamige vorhandene Untersammlung wird übernommen (`onExisting`); Wo das Repository den Baum-Endpunkt anbietet (edu-sharing 12.0), entsteht jeder neue Teilbaum in einer atomaren Anfrage, sonst Sammlung für Sammlung; die genannte Reihenfolge bleibt erhalten. Läuft in Abschnitten von ca. 40 s, `continuationToken` setzt ohne neue Bestätigung fort | *„Leg unter ‚Physik‘ den Baum Optik > Linsen, Licht an“* |
 | `rename_collection` | Titel und Beschreibung einer Sammlung ändern | *„Benenne diese Sammlung um in …“* |
 | `add_to_collection` | Vorhandenes Material in eine Sammlung aufnehmen. Nichts wird verschoben oder kopiert — eine Sammlung enthält Verweise | *„Nimm dieses Video in meine Sammlung auf“* |
+| `add_to_collections` | Viele Materialien mit **einer** Bestätigung in viele Sammlungen aufnehmen (bis zu 200 Paare). Eine Verknüpfung wird als ihr Original aufgenommen; wo die Anmeldung nur lesen darf, wird vorgeschlagen; `removeFrom` sortiert um. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort | *„Nimm diese fünf Videos in die Sammlungen Optik und Physik 7 auf“* |
 | `remove_from_collection` | Material aus einer Sammlung herausnehmen. Das Material bleibt bestehen und in allen anderen Sammlungen | *„Nimm dieses Material aus der Sammlung heraus“* |
+| `remove_from_collections` | Viele Materialien mit **einer** Bestätigung aus Sammlungen herausnehmen (bis zu 200 Paare). Nur der Verweis geht, das Material bleibt; ein Datensatz, der als Original direkt in der Sammlung liegt, wird abgelehnt. Läuft in Abschnitten von ~40 s; `continuationToken` setzt ohne neue Bestätigung fort | *„Nimm diese Materialien aus der Sammlung Optik heraus“* |
 | `delete_collection` | Sammlung samt Untersammlungen löschen. Das verlinkte Material bleibt bestehen | *„Lösche diese Sammlung“* |
+| `delete_collections` | Viele Sammlungen mit **einer** Bestätigung löschen — aber nur leere (ohne Untersammlung, Verweis oder eigenes Material); alles andere bleibt und kommt als `not_empty` zurück. Gedacht zum Zurücknehmen eines falsch angelegten Baums. Läuft in Abschnitten von ca. 40 s, `continuationToken` setzt ohne neue Bestätigung fort | *„Lösche die leeren Sammlungen dieses Baums“* |
+| `delete_own_content` | Bis zu 10 EIGENE Datensätze aus dem persönlichen Bereich löschen — nur von dieser Anmeldung angelegt, nirgends verwendet, nicht öffentlich; jede Bedingung wird direkt vor dem Löschen erneut geprüft, ein Knoten, der sie verletzt, bleibt mit Begründung | *„Lösche meine hochgeladene Gliederung wieder“* |
 | `update_collection_text` | Redaktionellen Kompendialtext einer Sammlung schreiben, ersetzen oder entfernen (Markdown) | *„Schreib einen Einführungstext für diese Sammlung“* |
 | `set_topic_page` | Festlegen, **welche Variante** eine Themenseite öffentlich rendert. Legt keine Varianten an, löscht und sortiert keine | *„Zeig auf dieser Themenseite künftig die Variante für die Oberstufe“* |
 
@@ -583,6 +597,29 @@ Drei Regeln gelten für **jedes** davon:
 > Variantenliste bleiben unangetastet), eine Variante, die nicht zu dieser Seite
 > gehört, wird abgelehnt, ein unlesbares Dokument nicht überschrieben, und nach
 > dem Schreiben wird zurückgelesen und neu geparst.
+
+### b-api-Aufträge (nur mit `BAPI_FLOWS`)
+
+Nicht in den Zahlen oben: Diese Werkzeuge erscheinen nur, wenn die Betreiberin
+in `BAPI_FLOWS` mindestens einen Flow freigibt. Sie rufen den b-api-Proxy des
+Repositorys (`{REPOSITORY_URL}/rest/bapi`) mit der **eigenen** Anmeldung der
+Person auf und weisen das Dienstkonto ab, auch wenn `ALLOW_SERVICE_WRITES`
+gesetzt ist.
+
+| Tool | Funktion | Beispiel |
+|---|---|---|
+| `start_flow` | Freigegebenen Flow starten, zweistufig. Für `node-metadata-write`: 1–50 eigene, schreibbare Datensätze (keine Sammlung, keine Verknüpfung), Sprache `de`/`en`; die Vorschau nennt jeden Datensatz und welche Felder ersetzt werden, aber keine Werte. Andere Flows: rohe Eingaben, per SHA-256 gebunden | *„Lass Metadaten für meine drei neuen Uploads erzeugen“* |
+| `list_flows` | Welche Flows diese Anmeldung hier starten darf | *„Welche Aufträge kann ich starten?“* |
+| `flow_status` | Stand, Fortschritt und Bericht eines eigenen Auftrags | *„Ist der Auftrag fertig?“* |
+| `cancel_flow` | Eigenen laufenden Auftrag abbrechen, ohne Bestätigung; Geschriebenes bleibt | *„Brich den Auftrag ab“* |
+
+> **Zwei bewusste Ausnahmen.** `start_flow` zeigt vor der Bestätigung keine
+> Feldwerte (der Flow erzeugt sie erst), und der Server liest nicht zurück, was
+> der Flow geschrieben hat — `flow_status` gibt den Bericht der b-api weiter.
+> Beides steht in Vorschau und Werkzeugbeschreibung. Wem ein Auftrag gehört,
+> hält der Server im Speicher (30 Tage, 500 je Konto), weil über den Proxy jede
+> Person jeden Auftrag über seine id lesen kann (gemessen 2026-11-18); nach
+> einem Neustart sind auch eigene Aufträge hier unbekannt.
 
 ### Vorschlagen statt schreiben
 | Tool | Funktion | Bester Chat-Trigger |
@@ -605,7 +642,7 @@ erste Sprosse, die greift, gewinnt:
 
 | Sprosse | Woher | Wirkung |
 |---|---|---|
-| **1. Persönliches Konto** | `Authorization: Basic …`, vom KI-Programm mitgeschickt | Die Rechte genau dieser Person |
+| **1. Persönliches Konto** | `Authorization: Bearer wlo2.…` (OAuth 2.1 oder Zugangsblock von `/auth`, [INTEGRATION.md](INTEGRATION.md) §2.4) oder `Authorization: Basic …`, vom KI-Programm mitgeschickt | Die Rechte genau dieser Person |
 | **2. Dienstkonto** | `SERVICE_USER` + `SERVICE_PASSWORD` (Server-Umgebung) | Dieselben erweiterten Rechte für **alle** Nutzenden |
 | **3. Anonym** | nichts konfiguriert | Nur öffentliche Inhalte — der Standard |
 
@@ -645,7 +682,10 @@ besseren Wege.
 Danach mit `auth_status` prüfen: `mode: "user"` **und**
 `authenticated: true` heißt, es greift.
 
-> **Warum Basic und nicht OAuth?** Die edu-sharing-REST-API deklariert in ihrer
+> **Warum trägt der Zugangsblock am Ende ein Basic-Passwort?** Der Server selbst
+> bietet seinen Clients OAuth 2.1 und den `wlo2.…`-Bearer-Block an (verschlüsselt
+> verpacktes Passwort, [INTEGRATION.md](INTEGRATION.md) §2.4). Gegenüber dem
+> Repository gibt es dagegen keinen Token zum Durchreichen: die edu-sharing-REST-API deklariert in ihrer
 > eigenen OpenAPI genau zwei Verfahren — `basicAuth` und das Session-Cookie.
 > Einen Bearer-Token ignoriert sie stillschweigend, statt ihn abzulehnen; der
 > Server weist ihn deshalb ab, statt einen Aufruf zu erzeugen, der
@@ -708,8 +748,10 @@ festgeschrieben).
 | `GET /api/compendium?ids=…` | Kompendiumstexte | `…/api/compendium?ids=<id1,id2>` |
 | `GET /api/wikipedia?q=…` | Wikipedia-Zusammenfassung | `…/api/wikipedia?q=Zellatmung` |
 | `GET /api/collection?nodeId=…` | Inhalte einer Sammlung (Skills-Quelle des Launchers) | `…/api/collection?nodeId=<id>` |
-| `GET /api/skills` · `GET /api/skills/<id>` | Skill-Katalog · roher Markdown eines Skills | `…/api/skills` |
+| `GET /api/skills` · `GET /api/skills/<id>` | Statische REST-Anleitungsseiten des Profils (`profiles/pages/…/skills/`), keine Repository-Skills; ohne Seitenkatalog 404 | `…/api/skills` |
 | `GET /health` | Status + Widget-Build-Hashes (Deploy-Fingerprint) | `…/health` |
+| `GET /ready` | Erreichbarkeit des Repositorys: `200` oder `503` mit `Retry-After` | `…/ready` |
+| `GET /metrics` | Prometheus-Metriken (nur mit `METRICS_TOKEN` bzw. auf `INTERNAL_PORT`) | `…/metrics` |
 | `GET /llms.txt` · `/robots.txt` | Selbstbeschreibung für KI-Fetcher · permissiv | `…/llms.txt` |
 | `GET /` · `/launcher.html` · `/bookmarklet.md` | Prompt-Launcher (Boerdi) · Bookmarklet-Anleitung | im Browser öffnen |
 | `POST /mcp` | Der MCP-Kanal selbst (SSE/JSON) — für Connector-Einbindung | MCP-URL, z. B. `https://<host>/mcp` |

@@ -231,3 +231,25 @@ test('searchAll: skipCount is forwarded to the content search offset', async () 
     mock.restore();
   }
 });
+
+test('searchAll: a Themenseite stays in the collections bucket when topicPages is not requested', async () => {
+  // The two buckets split one pool only to avoid listing a page twice; with
+  // only `collections` requested there is no second bucket, and dropping the
+  // page would hide a matching collection for no reason.
+  const mock = installFetchMock((url) => {
+    if (url.includes('/collections')) {
+      return { json: { nodes: [
+        makeNode('coll-1', 'Sammlung Optik'),
+        topicPageNode('tp-1', 'Themenseite Optik'),
+      ] } };
+    }
+    return { json: {} };
+  });
+  try {
+    const env = await searchAll({ query: 'optik', include: ['collections'] });
+    assert.deepEqual(env.collections.results.map(r => r.title).sort(), ['Sammlung Optik', 'Themenseite Optik']);
+    assert.equal(env.topicPages.results.length, 0);
+  } finally {
+    mock.restore();
+  }
+});

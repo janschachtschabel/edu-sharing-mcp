@@ -22,7 +22,7 @@
 
 import { DISPLAY_PROPS } from '../repo/repo-config.js';
 import { getNodesMetadata } from '../repo/repo-node.js';
-import { searchCollectionsByKeyword, searchCollectionsByName } from '../repo/repo-search.js';
+import { searchCollectionsByKeywordResult, searchCollectionsByNameResult } from '../repo/repo-search.js';
 import type { EduNode } from '../repo/repo-types.js';
 import { log } from '../server/logger.js';
 
@@ -80,25 +80,63 @@ export async function searchCollections(
   maxItems = 10,
   props: string[] | undefined = DISPLAY_PROPS,
 ): Promise<EduNode[]> {
-  const q = query.trim();
-  if (!q) return [];
+  return (await searchCollectionsResult(query, maxItems, props)).nodes;
+}
 
-  const nameCap = Math.min(maxItems, NAME_LEG_MAX);
-  const [keywordHits, nameHits] = await Promise.all([
-    searchCollectionsByKeyword(q, maxItems, props),
-    searchCollectionsByName(q, nameCap).catch((err: unknown) => {
+/** The two legs, by name — what `full` and `unreachable` list. */
+export type CollectionSearchLeg = 'keyword' | 'name';
+
+/** `searchCollections`, with what a caller needs before it calls a result COMPLETE. */
+export interface CollectionSearchResult {
+  nodes: EduNode[];
+  /** Legs whose window came back full: the index may hold more than was seen. */
+  full: CollectionSearchLeg[];
+  /** Legs that did not answer: their contribution is missing, and an empty list is no finding. */
+  unreachable: CollectionSearchLeg[];
+}
+
+export interface CollectionSearchOptions {
+  /** The name leg's own window, instead of `NAME_LEG_MAX` (capped by `maxItems`). */
+  nameLegMax?: number;
+  /**
+   * Which name-leg hits are worth the re-read, judged on the endpoint's own
+   * node (whose title it carries). Default: every new one. A caller looking for
+   * ONE title passes its comparison, so a wide window costs no re-read for the
+   * rest of it.
+   */
+  adoptNameHit?: (node: EduNode) => boolean;
+}
+
+/** `searchCollections`, reporting full and failed legs beside the merged list. */
+export async function searchCollectionsResult(
+  query: string,
+  maxItems = 10,
+  props: string[] | undefined = DISPLAY_PROPS,
+  opts: CollectionSearchOptions = {},
+): Promise<CollectionSearchResult> {
+  const q = query.trim();
+  if (!q) return { nodes: [], full: [], unreachable: [] };
+
+  const nameCap = Math.min(maxItems, opts.nameLegMax ?? NAME_LEG_MAX);
+  const [keyword, name] = await Promise.all([
+    // A throw here (no response at all) fails the search, as it always has.
+    searchCollectionsByKeywordResult(q, maxItems, props),
+    searchCollectionsByNameResult(q, nameCap).catch((err: unknown) => {
       // The function itself degrades on an HTTP or parse failure; this catches
       // what happens before a response exists (timeout, DNS, reset), so the
       // second leg can never take the first one down with it.
       log.warn('collection name search failed, continuing without it', {
         error: err instanceof Error ? err.message : String(err),
       });
-      return [] as EduNode[];
+      return { nodes: [] as EduNode[], ok: false };
     }),
   ]);
+  const keywordHits = keyword.nodes;
+  const nameHits = name.nodes;
 
   const known = new Set(keywordHits.map(idOf).filter(Boolean));
-  const newIds = nameHits.map(idOf).filter(id => id && !known.has(id)).slice(0, nameCap);
+  const adopt = opts.adoptNameHit ?? (() => true);
+  const newIds = nameHits.filter(n => adopt(n)).map(idOf).filter(id => id && !known.has(id)).slice(0, nameCap);
   // Nodes the re-read cannot deliver are dropped rather than substituted by the
   // endpoint's own: a half-projected node in the pool is exactly what this
   // re-read exists to prevent.
@@ -117,5 +155,15 @@ export async function searchCollections(
       merged.push(node);
     }
   }
-  return merged;
+  return {
+    nodes: merged,
+    full: [
+      ...(keywordHits.length >= maxItems ? ['keyword' as const] : []),
+      ...(nameHits.length >= nameCap ? ['name' as const] : []),
+    ],
+    unreachable: [
+      ...(keyword.ok ? [] : ['keyword' as const]),
+      ...(name.ok ? [] : ['name' as const]),
+    ],
+  };
 }

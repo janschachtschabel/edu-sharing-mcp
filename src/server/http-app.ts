@@ -6,6 +6,7 @@
  * environment and mounts this handler.
  */
 
+import { logAddress } from './log-privacy.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from '../server.js';
@@ -18,11 +19,12 @@ import {
   runAnonymous,
   runWithCredential,
 } from '../auth/credential.js';
+import { arrivedThroughBapi, ownAuthorization } from '../auth/bapi-delegation.js';
 import { resolveWriteMode, ALLOW_SERVICE_WRITES } from '../services/write/credential-gate.js';
 import { log } from './logger.js';
-import { SERVER_NAME, SERVER_VERSION } from './server-identity.js';
 import type { DistinctValueLimiter, RateLimiter } from './rate-limit.js';
 import { clientKey } from './rate-limit.js';
+import type { TrustedProxies } from './trusted-proxies.js';
 import { readBodyWithLimit } from './read-body.js';
 import { parseRequestUrl } from './request-url.js';
 import type { streamableHttpOptions } from './mcp-transport.js';
@@ -32,7 +34,14 @@ import { handleAuthEndpoint } from '../rest/auth-pages.js';
 import { handleOAuthEndpoint } from '../rest/oauth-pages.js';
 import { handleRestRequest } from '../rest/routes.js';
 import { handleStaticRequest } from '../rest/static.js';
-import { widgetBuildIds } from '../apps/resources.js';
+import { HEALTH_PATH, writeHealth } from '../rest/health.js';
+import { METRICS_PATH, handleMetrics } from '../rest/metrics-route.js';
+import { count, METRIC_PREFIX, observe } from './metrics.js';
+import { refuseRateLimited, refuseTooManyLogins } from '../rest/rate-limited.js';
+import { handleReady, READY_PATH } from '../rest/ready.js';
+import { handleOpenApi, OPENAPI_PATH } from '../rest/openapi.js';
+import { applyBaselineHeaders } from './response-headers.js';
+import { requestIdFrom, runWithRequestId, traceForRequest } from './request-id.js';
 
 export interface HttpAppOptions {
   /** Per-IP limiter for the MCP endpoint (RATE_LIMIT_RPM). */
@@ -53,6 +62,11 @@ export interface HttpAppOptions {
   /** Derive the client IP from X-Forwarded-For (TRUST_PROXY; see clientKey). */
   trustProxy: boolean;
   /**
+   * `TRUSTED_PROXY_CIDRS`: networks whose X-Forwarded-For hops are believed
+   * beyond the one `trustProxy` reads (see clientKey). Absent: none.
+   */
+  trustedProxies?: TrustedProxies;
+  /**
    * `PUBLIC_BASE_URL` — this deployment's public origin, which the OAuth
    * discovery documents name as their own. Without it OAuth is only reachable
    * under TRUST_PROXY, and off otherwise (see `auth/oauth-metadata.ts`).
@@ -60,6 +74,29 @@ export interface HttpAppOptions {
   publicBaseUrl?: string;
   /** MCP response mode (JSON vs. real SSE), resolved once from MCP_SSE. */
   streamOptions: ReturnType<typeof streamableHttpOptions>;
+  /** `METRICS_TOKEN`. Present: `GET /metrics` answers to this Bearer token. Absent: the path does not exist here. */
+  metricsToken?: string;
+  /**
+   * `INTERNAL_PATHS_PUBLIC=0` with an internal port open: false = `/ready` and
+   * `/metrics` are answered by the internal port only. `/health` stays here.
+   */
+  internalPathsPublic?: boolean;
+}
+
+/**
+ * The route CLASS a request is counted under — a fixed set from our own code,
+ * never the path itself, which the caller chooses.
+ */
+export function routeClass(method: string | undefined, path: string | undefined): string {
+  if (!path) return 'other';
+  if (path === '/mcp' || (path === '/' && method === 'POST')) return 'mcp';
+  if (path === HEALTH_PATH) return 'health';
+  if (path === READY_PATH) return 'ready';
+  if (path === METRICS_PATH) return 'metrics';
+  if (path.startsWith('/api/')) return 'api';
+  if (path === '/auth' || path.startsWith('/auth/') || path.startsWith('/auth-')) return 'auth';
+  if (path.startsWith('/oauth/') || path.startsWith('/.well-known/')) return 'oauth';
+  return 'other';
 }
 
 /**
@@ -89,7 +126,8 @@ export function createHttpRequestHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const {
     rateLimiter, apiRateLimiter, authAbuseLimiter, ticketAbuseLimiter,
-    maxBodyBytes, trustProxy, streamOptions, publicBaseUrl,
+    maxBodyBytes, trustProxy, trustedProxies, streamOptions, publicBaseUrl, metricsToken,
+    internalPathsPublic = true,
   } = opts;
 
   // One store per process, held here rather than passed in: it takes no
@@ -103,9 +141,30 @@ export function createHttpRequestHandler(
   // is how the public REST layer silently inherited the service account: the
   // defect was in the default, not in the branch that forgot to opt out. With
   // this wrapper a surface added later is safe without anyone remembering.
-  return async (req, res) => runAnonymous(() => handle(req, res));
+  return async (req, res) => {
+    // One id and one trace per request: answered as headers and carried by
+    // every log line the request causes (`request-id.ts`). The trace is the
+    // caller's B3 trace when it sent a well-formed one, else one started here,
+    // so `X-Trace-Id` is on every answer and an error report can name it.
+    const id = requestIdFrom(req.headers['x-request-id']);
+    const trace = traceForRequest(req.headers);
+    res.setHeader('X-Request-Id', id);
+    if (trace.b3) res.setHeader('X-Trace-Id', trace.b3.traceId);
+    // Counted when the response is over, by what it ended as. `close` without a
+    // finished response is the client hanging up first.
+    const acceptedAt = Date.now();
+    res.once('close', () => {
+      const route = routeClass(req.method, parseRequestUrl(req.url)?.pathname);
+      count(`${METRIC_PREFIX}http_requests_total`, { route, status: res.writableFinished ? String(res.statusCode) : 'aborted' });
+      observe(`${METRIC_PREFIX}http_request_duration_seconds`, { route }, (Date.now() - acceptedAt) / 1000);
+    });
+    return runWithRequestId(id, () => runAnonymous(() => handle(req, res)), trace);
+  };
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // First, before any branch can answer: every response carries them.
+    applyBaselineHeaders(res);
+
     // Dispatch on the PATH, never on the raw request target: `req.url` carries
     // the query string, so an exact comparison turned a configured endpoint with
     // any parameter appended into an unknown path. `rest/routes.ts` and
@@ -158,6 +217,7 @@ export function createHttpRequestHandler(
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Mcp-Session-Id');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, X-Trace-Id');
     }
 
     if (req.method === 'OPTIONS') {
@@ -166,12 +226,23 @@ export function createHttpRequestHandler(
       return;
     }
 
-    // Health check — carries the widget build hashes as the DEPLOY FINGERPRINT
-    // (content-addressed → changes with every widget/meta change), so whether
-    // a fix is actually live is one curl instead of a byte-diff probe.
-    if (req.method === 'GET' && path === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', server: SERVER_NAME, version: SERVER_VERSION, widgets: widgetBuildIds() }));
+    // Health check (`rest/health.ts` — the internal port answers the same).
+    if (req.method === 'GET' && path === HEALTH_PATH) {
+      writeHealth(res);
+      return;
+    }
+
+    // The operator's counters — only when a token is configured, only to it.
+    if (req.method === 'GET' && path === METRICS_PATH && metricsToken && internalPathsPublic) {
+      handleMetrics(req, res, metricsToken);
+      return;
+    }
+
+    // Readiness: does the repository answer? Like /health, no rate-limit
+    // budget — the answer is cached and the repository asked at most once per
+    // 30 s, however often this is called.
+    if (req.method === 'GET' && path === READY_PATH && internalPathsPublic) {
+      await handleReady(res);
       return;
     }
 
@@ -180,10 +251,9 @@ export function createHttpRequestHandler(
     // (tighter) bucket. handleRestRequest returns false for an unknown /api path,
     // which then falls through to the 404 below.
     if (path.startsWith('/api/')) {
-      const ip = clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy);
+      const ip = clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy, trustedProxies);
       if (apiRateLimiter.check(ip, Date.now())) {
-        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
-        res.end(JSON.stringify({ error: 'Rate limit exceeded. Retry after 60s.' }));
+        refuseRateLimited(res, apiRateLimiter, ip, 'api', { shape: 'rest' });
         return;
       }
       // Anonymous by construction — the handler-wide scope above covers this
@@ -195,17 +265,19 @@ export function createHttpRequestHandler(
     if (req.method === 'POST' && (path === '/mcp' || path === '/')) {
       // Rate-limit per client IP BEFORE doing any work (cheap rejection). Health
       // and CORS preflight are intentionally exempt (handled above).
-      const ip = clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy);
+      const ip = clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy, trustedProxies);
       if (rateLimiter.check(ip, Date.now())) {
-        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
-        res.end(JSON.stringify({ error: 'Rate limit exceeded. Retry after 60s.' }));
+        refuseRateLimited(res, rateLimiter, ip, 'mcp');
         return;
       }
 
       // A user who configured their own WLO credentials in their AI host's
       // connector settings sends them here. Parsed once, up front, because the
       // abuse guard below must only weigh credentials we would actually forward.
-      const userCred = credentialFromHeader(req.headers['authorization']);
+      // The b-api's delegation token is not a login (`auth/bapi-delegation.ts`):
+      // read through `ownAuthorization`, it is simply absent.
+      const authorization = ownAuthorization(req.headers);
+      const userCred = credentialFromHeader(authorization);
 
       // A Bearer we were GIVEN and cannot open is the one case that earns a 401,
       // and it is the doorway the MCP specification prescribes into OAuth
@@ -224,8 +296,8 @@ export function createHttpRequestHandler(
       // Before the body is read (cheap rejection) and before the abuse limiter,
       // which deliberately weighs only credentials we would forward upstream —
       // a Bearer never leaves this server.
-      if (!userCred && isUnusableBearer(req.headers['authorization'])) {
-        log.info('unusable bearer token — answering 401 with the discovery pointer', { ip });
+      if (!userCred && isUnusableBearer(authorization)) {
+        log.info('unusable bearer token — answering 401 with the discovery pointer', { ip: logAddress(ip) });
         res.writeHead(401, {
           'Content-Type': 'application/json',
           'WWW-Authenticate': bearerChallenge(resolveIssuer({
@@ -249,22 +321,18 @@ export function createHttpRequestHandler(
       // for every scheme — see there. Keying a block by address refused a relay
       // client at its 11th signed-in person while letting a guesser who had
       // learned a `jti` multiply their budget by rotating addresses.
-      if (userCred && authAbuseLimiter.check(
-        abuseBucketKey(userCred, ip), userCred.header, Date.now(),
-      )) {
+      const abuseBucket = userCred ? abuseBucketKey(userCred, ip) : '';
+      if (userCred && authAbuseLimiter.check(abuseBucket, userCred.header, Date.now())) {
         // `scope` names which rule fired WITHOUT naming the bucket: for a block
         // the bucket is the access id, and that id is a secret (AUTH.md §4) —
         // it must never reach a log line or a response.
         const perBlock = Boolean(userCred.jti);
         log.warn('too many distinct credentials', {
-          ip, scope: perBlock ? 'access-block' : 'address',
+          ip: logAddress(ip), scope: perBlock ? 'access-block' : 'address',
         });
-        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '600' });
-        res.end(JSON.stringify({
-          error: perBlock
-            ? 'Too many different logins for this access block.'
-            : 'Too many different logins from this address.',
-        }));
+        refuseTooManyLogins(res, authAbuseLimiter, abuseBucket, perBlock
+          ? 'Too many different logins for this access block.'
+          : 'Too many different logins from this address.', 'jsonrpc');
         return;
       }
 
@@ -331,11 +399,15 @@ export function createHttpRequestHandler(
         // shared account's rights (nor write under a name that attributes the
         // change to nobody). Anonymous keeps the request working and the rights
         // honest — the handler-wide runAnonymous scope already holds it.
-        const unusable = !userCred && isUnusableAuthorization(req.headers['authorization']);
+        const unusable = !userCred && isUnusableAuthorization(authorization);
         if (unusable) {
-          log.warn('Authorization header could not be used — serving this request anonymously', { ip });
+          log.warn('Authorization header could not be used — serving this request anonymously', { ip: logAddress(ip) });
         }
-        const effective = userCred ?? (unusable ? null : configuredServiceCredential());
+        // A call through the b-api without a person of its own reads as the
+        // repository's guest, never with the shared service account: the
+        // agent behind the b-api must not see more than the person it acts for.
+        const viaBapi = arrivedThroughBapi(req.headers);
+        const effective = userCred ?? (unusable || viaBapi ? null : configuredServiceCredential());
         // Not a gate any more — every request gets the same tool list, and a
         // curation tool refuses at call time (server.ts). Kept because the log
         // line below is the one place that says which rights a call was served
@@ -352,6 +424,7 @@ export function createHttpRequestHandler(
             ? (body as { method: string }).method
             : 'unknown',
           mode: writeMode,
+          ...(viaBapi ? { via: 'bapi' } : {}),
         });
         server = createMcpServer({
           issuer: resolveIssuer({
@@ -389,6 +462,20 @@ export function createHttpRequestHandler(
       return;
     }
 
+    // The HTTP surface of this instance, cut to what it serves (`rest/openapi.ts`).
+    // OAuth is described only where its issuer can be named for this request.
+    if (path === OPENAPI_PATH) {
+      await handleOpenApi(req.method, res, {
+        oauth: Boolean(resolveIssuer({
+          configured: publicBaseUrl,
+          host: req.headers['host'],
+          forwardedProto: req.headers['x-forwarded-proto'],
+          trustProxy,
+        })),
+      });
+      return;
+    }
+
     // Access-block endpoints (issue / revoke / public key). Before the static
     // branch because both live under /auth*, and this one owns the three paths
     // with a method and a body; it returns false for anything else, so the
@@ -398,7 +485,7 @@ export function createHttpRequestHandler(
     // with the service account. Issuance opens its own credential scope for the
     // single call that verifies the user's login, and nothing else.
     if (await handleAuthEndpoint(req, res, {
-      ip: clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy),
+      ip: clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy, trustedProxies),
       maxBodyBytes,
       rateLimiter: apiRateLimiter,
       authAbuseLimiter,
@@ -413,7 +500,7 @@ export function createHttpRequestHandler(
     // fallback reads this request's headers; the configured value, when set,
     // makes that a constant anyway.
     if (await handleOAuthEndpoint(req, res, {
-      ip: clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy),
+      ip: clientKey(req.headers['x-forwarded-for'], req.socket.remoteAddress, trustProxy, trustedProxies),
       maxBodyBytes,
       // The consent surface shares the tight `/auth*` bucket — a password is
       // typed there. The connector's own steps get the same budget the MCP

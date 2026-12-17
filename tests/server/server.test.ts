@@ -9,7 +9,7 @@ import { CURATION_TOOLS, MUTATING_TOOLS } from '../curation-tools.js';
 import { wloTest } from '../profile-scope.js';
 
 /** The two tools that destroy a record or a collection and so carry `destructiveHint: true`. */
-const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set(['delete_content', 'delete_collection']);
+const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set(['delete_content', 'delete_collection', 'delete_collections', 'delete_own_content']);
 
 const EXPECTED_TOOLS = [
   'search_collections',
@@ -31,6 +31,7 @@ const EXPECTED_TOOLS = [
   // operator has to configure. See tests/apps/unsafe-gate.test.ts for the switch.
   'get_url_text',
   'search_within_collection',
+  'search_content_many',
   'count_content_matches',
   // Only where the profile declares `search.sourceUrl` — WLO does.
   'find_content_by_url',
@@ -54,7 +55,7 @@ const EXPECTED_TOOLS = [
   'get_skill_registry',
 ];
 
-wloTest('createMcpServer registers exactly the 32 read tools and the 14 curation tools', async () => {
+wloTest('createMcpServer registers exactly the 33 read tools and the 14 curation tools', async () => {
   const client = await connectedClient();
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(t => t.name).sort(), [...EXPECTED_TOOLS, ...CURATION_TOOLS].sort());
@@ -121,7 +122,7 @@ test('every tool declares the required destructiveHint + openWorldHint annotatio
   const { tools } = await client.listTools();
   for (const t of tools) {
     // The Apps-SDK marks readOnlyHint/destructiveHint/openWorldHint as required.
-    // `destructiveHint` is true for exactly the two deletions and false for
+    // `destructiveHint` is true for exactly the deletions and false for
     // everything else — asserted by name so a tool cannot pick up the dangerous
     // one by copying a neighbour.
     assert.equal(t.annotations?.destructiveHint, DESTRUCTIVE_TOOLS.has(t.name),

@@ -4,6 +4,7 @@
  * Query expansion (variants, synonyms, stopwords) lives in query-expand.ts.
  */
 
+import { logTerm } from '../server/log-privacy.js';
 import type { EduNode, SearchResponse, SearchCriterion, NgsearchContentType } from '../repo/repo-api.js';
 import { ngsearch, resolvePositiveInt } from '../repo/repo-api.js';
 import type { QueryVariant } from './query-expand.js';
@@ -194,6 +195,35 @@ function mergeAndRank(
 
 // ── Public: Enhanced search ──────────────────────────────────────────────────
 
+/**
+ * What a caller may trade for speed. Every field defaults to the single
+ * search's behaviour — `search_content` and `searchAll` pass none of them; the
+ * batch search (`services/content-search-many.ts`) passes all three.
+ */
+export interface EnhancedSearchOptions {
+  /** Keep only the best N variants by weight (`expandQuery` sorts them, so `full` survives). */
+  maxVariants?: number;
+  /** Candidates read per variant, instead of `POOL_SIZE`. */
+  poolSize?: number;
+  /** Runs each repository request — the seam for a pool SHARED across searches. */
+  schedule?: <T>(task: () => Promise<T>) => Promise<T>;
+}
+
+/** A ranked search's answer plus what a caller comparing several searches needs. */
+export interface ScoredSearch {
+  response: SearchResponse;
+  /** nodeId → final rerank score (0…1, relative to the best hit of THIS query). */
+  scores: Map<string, number>;
+  /**
+   * The window was the last one: every variant answered, and each came back
+   * short of a full pool. A variant that failed tells nothing, so with one of
+   * those the end is never claimed.
+   */
+  exhausted: boolean;
+  /** A variant did not answer — the list may lack hits, and an empty one is no finding. */
+  incomplete: boolean;
+}
+
 export async function enhancedSearch(
   query: string,
   contentType: NgsearchContentType,
@@ -201,14 +231,29 @@ export async function enhancedSearch(
   maxResults: number,
   skipCount = 0,
 ): Promise<SearchResponse> {
-  const variants = expandQuery(query);
+  return (await enhancedSearchScored(query, contentType, additionalCriteria, maxResults, skipCount)).response;
+}
+
+/** `enhancedSearch` with its scores and window state — for a caller that compares hits ACROSS searches. */
+export async function enhancedSearchScored(
+  query: string,
+  contentType: NgsearchContentType,
+  additionalCriteria: SearchCriterion[],
+  maxResults: number,
+  skipCount = 0,
+  opts: EnhancedSearchOptions = {},
+): Promise<ScoredSearch> {
+  const variants = expandQuery(query).slice(0, opts.maxVariants);
+  const poolSize = opts.poolSize ?? POOL_SIZE;
 
   const settled = await Promise.allSettled(
     variants.map(async variant => {
       const criteria = [...variant.criteria, ...additionalCriteria];
       // skipCount is the backend offset applied per variant before the pool is
       // merged/reranked — enables "more results" paging. Default 0 = first page.
-      const response = await ngsearch(criteria, contentType, POOL_SIZE, skipCount);
+      const request = () => ngsearch(criteria, contentType, poolSize, skipCount);
+      // Without a scheduler the request is sent directly, with no extra turn.
+      const response = await (opts.schedule ? opts.schedule(request) : request());
       return { variant, response };
     })
   );
@@ -227,13 +272,14 @@ export async function enhancedSearch(
   if (successful.length === 0) {
     const reason = settled.find(r => r.status === 'rejected')?.reason;
     const detail = reason instanceof Error ? reason.message : String(reason ?? 'unknown');
-    log.warn('every query variant failed — reporting an error, not an empty result', { query, detail });
+    log.warn('every query variant failed — reporting an error, not an empty result', { query: logTerm(query), detail });
     throw new Error(`search failed: no query variant could be executed (${detail})`);
   }
 
   const ranked   = mergeAndRank(successful, query);
   const filtered = ranked.filter(r => !isDeletedNode(r.node));
-  const topNodes = filtered.slice(0, maxResults).map(r => r.node);
+  const top      = filtered.slice(0, maxResults);
+  const topNodes = top.map(r => r.node);
   // Report the TRUE backend hit count of the primary full-query variant
   // (label "full:…") as the total. Previously this was clamped to
   // filtered.length (≤ the merged POOL_SIZE window), badly under-reporting
@@ -244,8 +290,13 @@ export async function enhancedSearch(
     : Math.max(...successful.map(r => r.response.pagination.total), 0);
 
   return {
-    nodes: topNodes,
-    pagination: { total: apiTotal, from: skipCount, count: topNodes.length },
+    response: {
+      nodes: topNodes,
+      pagination: { total: apiTotal, from: skipCount, count: topNodes.length },
+    },
+    scores: new Map(top.map(r => [r.nodeId, r.finalScore])),
+    exhausted: successful.length === settled.length && successful.every(r => r.response.nodes.length < poolSize),
+    incomplete: successful.length < settled.length,
   };
 }
 

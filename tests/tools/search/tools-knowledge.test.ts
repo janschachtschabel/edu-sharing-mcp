@@ -135,9 +135,9 @@ wloTest('fetch on a collection serves the COMPENDIUM as the document body', asyn
   const mock = installFetchMock((url) => {
     if (url.includes('/textContent')) return { status: 404, json: {} };
     if (url.includes('/metadata')) {
-      return { json: { node: makeNode('coll-1', 'Sammlung Optik', {
+      return { json: { node: { ...makeNode('coll-1', 'Sammlung Optik', {
         'ccm:oeh_collection_compendium_text': [compendium],
-      }) } };
+      }), type: 'ccm:map', isDirectory: true } } };
     }
     return { json: {} };
   });

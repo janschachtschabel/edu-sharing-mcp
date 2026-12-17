@@ -23,8 +23,9 @@ das echte Passwort** — alles Weitere ist die Frage, wie kurz man es trägt.
 **Unsere Antwort:** ein **Zugangsblock**. Das Passwort wird **im Browser**
 verschlüsselt, der Client hält den Block, wir halten nur eine widerrufbare Id.
 Nichts ruht auf unserer Platte. Zwei Türen führen zu demselben Block — OAuth 2.1
-für ChatGPT/Claude, Einfügen von Hand für alles andere — weshalb **ein** Widerruf
-beide beendet.
+für ChatGPT/Claude, Einfügen von Hand für alles andere — weshalb ein Widerruf den Zugang
+auf beiden Wegen beendet — wer per OAuth verbunden ist, sieht den Block jedoch nie
+und widerruft mit `/auth/revoke-all`.
 
 **Der Vergleich in einer Zeile:** Die einzige Alternative, die besser wäre, ist
 OIDC bei edu-sharing — die gibt es nicht, und sie zu bekommen ist eine
@@ -97,7 +98,8 @@ eintragen. Für eigene Anwendungen und alles ohne OAuth.
 > `refresh_token`, **kein** `expires_in`.
 
 **Widerruf:** `/auth/revoke` (ein Block) oder `/auth/revoke-all` (alle eines
-Kontos) — beendet beide Wege.
+Kontos). Wer per OAuth verbunden ist, kennt den Block nie und kann `/auth/revoke`
+nicht nutzen — für ihn ist `/auth/revoke-all` der Weg.
 
 ---
 
@@ -122,7 +124,7 @@ Kontos) — beendet beide Wege.
 | Geprüft an **einer** Stelle | `decodeAccessToken` — Einfügeweg, `Bearer` und OAuth laufen alle dort durch |
 
 **Die Positivliste** — eine Erlaubnisliste, keine Sperrliste: jeder Fehler
-schließt die Tür. Sie enthält nur Zugangs-Id, Kontoname und Zeitpunkt, **nie ein
+schließt die Tür. Sie enthält nur Zugangs-Id, Kontoname, Zeitpunkt und Art (eingefügt oder aus einem Ticket), **nie ein
 Passwort** (ein Test hält das fest), und ist der einzige Teil des Servers, der
 zur Laufzeit auf Platte schreibt.
 
@@ -132,7 +134,7 @@ zur Laufzeit auf Platte schreibt.
 |---|---|---|
 | MCP-Endpunkt | 120/Min. je Adresse | Last |
 | `/api/*`, `/auth*`, `/oauth/authorize` | 30/Min. je Adresse | Dort wird ein Passwort getippt |
-| Verschiedene Zugangsdaten je Adresse | 10 in 10 Min. | **Passwort-Raten** — gezählt werden *unterschiedliche* Zugangsdaten, nicht Versuche |
+| Verschiedene Zugangsdaten | 10 in 10 Min. — je Adresse bei `Basic`, je Zugangs-Id (`jti`) bei einem Block auf `/mcp`; der Ticket-Tausch hat ein eigenes Budget (200) | **Passwort-Raten** — gezählt werden *unterschiedliche* Zugangsdaten, nicht Versuche |
 | Anfrage-Rumpf | 4 MiB | Speichererschöpfung |
 
 **`/auth*` und `/oauth/authorize` senden bewusst KEINEN CORS-Header:** beide
@@ -176,7 +178,7 @@ damit der Client die Anmeldung anbietet.
 | **Nur das Dienstkonto** | Erfüllt A und B, nicht C: jede Änderung stünde unter „wlo-mcp", nicht zuordenbar | Die Einfachheit — für B sind es zwei Umgebungsvariablen |
 | **Passwort-Tresor** | Legt Passwörter auf unsere Platte; Schlüssel liegt auf derselben Maschine, ein Einbruch ergibt beides | **Unsere Lösung ist strikt besser:** der Client hält den Block, wir nur die Id |
 | **Sitzungsspeicher** | Leer nach jedem Deploy (wirft alle hinaus) — oder er persistiert, dann sind wir beim Tresor | Brauchen wir nicht, weil der Token der Block ist. Preis: kein `expires_in` |
-| **App-Signatur** | Wer sie hat, handelt für **jeden** — das kehrt die Auth-Idee um, statt sie zu erfüllen | Deshalb `wlo_register_usage` bewusst nicht gebaut |
+| **App-Signatur** | Wer sie hat, handelt für **jeden** — das kehrt die Auth-Idee um, statt sie zu erfüllen | Deshalb ein Werkzeug zum Registrieren von Nutzungen (Usage) bewusst nicht gebaut |
 | **Nur OAuth** | ChatGPTs Connector bietet **kein** Header-Feld (2026-08-05), andere Clients kein OAuth. Ein Weg erreicht nicht alle | Zwei Türen kosten wenig, weil sie **denselben** Block ausstellen |
 | **Anonyme auf 401 schicken** | Bricht Anforderung A | Offene Frage war, ob ein Client OAuth ohne 401 findet — **2026-08-05 positiv gemessen** |
 | **WLO schaltet OIDC frei** | Nicht vorhanden | **Die einzige Option, die besser wäre** — sie beseitigt das Passwort ganz |
@@ -221,7 +223,7 @@ Anfrage an das edu-sharing-Team.**
 | **ChatGPT / Claude (C)** | Nur die MCP-Adresse eintragen. Auf der Zustimmungsseite auf die **Adresse** achten, nicht auf den Namen. Wer nur lesen will: „ohne eigenes WLO-Konto verbinden" |
 | **Eigener Client (C)** | `/auth` besuchen, Block als `Authorization: Bearer wlo2.…` eintragen |
 | **Ohne alles (A)** | Adresse eintragen. Voller Lesezugriff |
-| **Beenden** | `/auth/revoke` — beendet beide Wege |
+| **Beenden** | Eingefügter Block: `/auth/revoke`; OAuth-Zugang (Block unsichtbar): `/auth/revoke-all` |
 
 ---
 
@@ -231,7 +233,7 @@ Anfrage an das edu-sharing-Team.**
 |---|---|
 | Anmeldung mit echtem WLO-Konto **durch Claude** | Messung, braucht einen Menschen mit Konto. Entdeckung und OAuth-Start sind belegt |
 | OIDC bei edu-sharing anfragen | Organisatorisch — die einzige echte Verbesserung |
-| App-Signatur für `wlo_register_usage` | Betreiber-Entscheidung, bewusst nicht gebaut |
+| App-Signatur für ein Usage-Registrierungs-Werkzeug | Betreiber-Entscheidung, bewusst nicht gebaut (der Schreibendpunkt verlangt eine App-Signatur, keinen Nutzer) |
 
 ---
 

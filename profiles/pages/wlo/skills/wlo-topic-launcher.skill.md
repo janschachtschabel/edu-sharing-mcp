@@ -57,7 +57,7 @@ Optional parameters:
 
 | Param            | Meaning                                          | Default |
 |------------------|--------------------------------------------------|---------|
-| `targetGroup`    | `teacher` \| `learner` \| `general`              | general |
+| `targetGroup`    | `teacher` \| `learner` \| `general`              | none — the variant the page itself renders is used |
 | `maxPerSwimlane` | Items shown per section (1–10)                   | 3       |
 
 Response (a "swimlane payload"):

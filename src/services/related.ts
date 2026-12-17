@@ -8,6 +8,7 @@
  * — the other contents of its primary parent collection.
  */
 
+import { failureFields, type MissingPart } from './failure-code.js';
 import type { SearchCriterion } from '../repo/repo-api.js';
 import { getCollectionContents, isRefusalStatus, listingFailureStatus, ngsearch, readNodeMetadata } from '../repo/repo-api.js';
 import type { FormattedNode } from '../nodes/formatter.js';
@@ -57,6 +58,8 @@ export interface RelatedContentResult {
    */
   siblingsRefused?: true;
   siblingsUnread?: true;
+  /** The sibling listing as a part that did not come back, with its code. */
+  missing?: MissingPart<'siblings'>[];
 }
 
 /**
@@ -127,6 +130,7 @@ export async function getRelatedContent(
         // collection that holds nothing else.
         if (isRefusalStatus(listingFailureStatus(err))) result.siblingsRefused = true;
         else result.siblingsUnread = true;
+        result.missing = [{ part: 'siblings', ...failureFields(err) }];
         log.warn('related: siblings lookup failed, continuing without', {
           parentId,
           error: err instanceof Error ? err.message : String(err),

@@ -275,7 +275,7 @@ export function registerPublisherTool(server: McpServer): void {
         }
         return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Anbieter', err);
+        return toolError('Fehler beim Abruf der Anbieter', err, { json: params.outputFormat === 'json' });
       }
     },
   );

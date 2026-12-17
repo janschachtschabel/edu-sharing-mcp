@@ -9,7 +9,7 @@ import { REGISTRY_SEARCH_MAX } from '../../src/services/skill-registry.js';
 import { DISPLAY_PROPS } from '../../src/repo/repo-api.js';
 import type { EduNode } from '../../src/repo/repo-api.js';
 import { makeNode } from '../fetchMock.js';
-import { wloTest } from '../profile-scope.js';
+import { stockTest, wloTest } from '../profile-scope.js';
 
 const contentNode: EduNode = {
   ref: { id: 'node-1', repo: '-home-' },
@@ -879,4 +879,52 @@ test('the schema declares contentsCount — zod strips what is not declared', as
   const { formattedNodeSchema } = await import('../../src/apps/outputSchemas.js');
   const counted = formatNode({ ref: { id: 'c1' }, type: 'ccm:map', collection: { childReferencesCount: 59 }, properties: { 'cclom:title': ['Wellenoptik'] } } as never);
   assert.equal(formattedNodeSchema.parse(counted).contentsCount, 59, 'the field must survive structuredContent');
+});
+
+// ── compendiumPossible: the aspect that marks a text in the content store ───
+
+const collectionWith = (aspects: string[], props: Record<string, string[]> = {}): EduNode => ({
+  ref: { id: 'coll-ai', repo: '-home-' },
+  type: 'ccm:map',
+  isDirectory: true,
+  aspects,
+  properties: { 'cm:name': ['Optik'], ...props },
+});
+
+wloTest('formatNode: the AI-data aspect without a legacy text says a text is POSSIBLE, never that one exists', () => {
+  const f = formatNode(collectionWith(['ccm:collection', 'ccm:ai_data']));
+  assert.equal(f.compendiumPossible, true);
+  assert.equal(f.hasCompendium, undefined);
+});
+
+wloTest('formatNode: a legacy text is the certain signal, and the possible one stays away', () => {
+  const f = formatNode(collectionWith(['ccm:collection', 'ccm:ai_data'], { 'ccm:oeh_collection_compendium_text': ['Text'] }));
+  assert.equal(f.hasCompendium, true);
+  assert.equal(f.compendiumPossible, undefined);
+});
+
+wloTest('formatNode: without the aspect neither signal is set — absence is not "no text" (index lag)', () => {
+  const f = formatNode(collectionWith(['ccm:collection']));
+  assert.equal(f.compendiumPossible, undefined);
+  assert.equal(f.hasCompendium, undefined);
+  assert.equal(formatNode({ ...collectionWith([]), aspects: undefined }).compendiumPossible, undefined);
+});
+
+stockTest('formatNode: a profile without a content property never offers a text the tool cannot serve', () => {
+  assert.equal(formatNode(collectionWith(['ccm:ai_data'])).compendiumPossible, undefined);
+});
+
+test('renderToText: a possible text is worded as possible and names the tool; a render without the field says nothing', () => {
+  const formatted = formatNode(makeNode('c1', 'Sammlung Optik'));
+  formatted.compendiumPossible = true;
+  const text = renderToText([formatted]);
+  assert.match(text, /Sammlungstext: möglicherweise vorhanden — get_collection_text/);
+  assert.doesNotMatch(text, /Kompendium: vorhanden/);
+  assert.doesNotMatch(renderToText([formatNode(makeNode('c2', 'Sammlung'))]), /Sammlungstext/);
+});
+
+test('compendiumPossible survives structuredContent (declared in formattedNodeSchema)', async () => {
+  const { formattedNodeSchema } = await import('../../src/apps/outputSchemas.js');
+  const formatted = { ...formatNode(makeNode('c1', 'Sammlung')), compendiumPossible: true as const };
+  assert.equal(formattedNodeSchema.parse(formatted).compendiumPossible, true);
 });

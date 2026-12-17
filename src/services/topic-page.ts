@@ -13,7 +13,8 @@
 
 import type { SearchCriterion, EduNode } from '../repo/repo-api.js';
 import { TOPIC_POOL, buildTopicPageUrl, getNodesMetadata, ngsearch, stripStoreRef } from '../repo/repo-api.js';
-import { searchCollections } from './collection-search.js';
+import { searchCollectionsResult } from './collection-search.js';
+import { failureFields, type MissingPart } from './failure-code.js';
 import type { ThemePageInfo, VariantFilters } from '../topic-page/topic-page-variant.js';
 import { getCollectionThemePages, searchTopicPageCollections } from '../topic-page/topic-page-api.js';
 import type { TopicPageStructure } from '../topic-page/topic-page-structure.js';
@@ -22,6 +23,22 @@ import { formatNodes } from '../nodes/formatter.js';
 import { rerankNodes } from '../ranking/reranker.js';
 import { log } from '../server/logger.js';
 import { mapPool } from '../server/concurrency.js';
+
+/** The parts of a topic-page search by query that can fail on their own. */
+export type TopicPageSearchPart = 'portals' | 'collections' | 'candidates';
+
+/** Themenseiten found for a query, and the parts of the search that did not answer. */
+export interface TopicPagesByQuery {
+  pages: ThemePageInfo[];
+  /**
+   * Present only when a part failed. `portals`: the top-level listing, the one
+   * leg that can surface a subject portal's page. `collections`: the keyword
+   * search, when neither backend answered. `candidates`: at least one matched
+   * collection whose pages could not be read (code of the first such failure).
+   * An empty `pages` beside it is no finding.
+   */
+  missing?: MissingPart<TopicPageSearchPart>[];
+}
 
 /**
  * Resolve a topic QUERY to the Themenseiten of the best-matching collections —
@@ -32,24 +49,38 @@ import { mapPool } from '../server/concurrency.js';
  * ccm:page_config_ref and never surfaces the subject portals (live-verified
  * 2026-07-17), so match the portals locally AND metadata-check every keyword
  * hit via getCollectionThemePages. Results keep the reranked (relevance) order.
+ *
+ * Each leg degrades on its own: a failed leg does not discard what the other
+ * found, and it is named in `missing` so "no page" is said only where every
+ * part answered.
  */
 export async function findTopicPagesByQuery(
   query: string,
   filters: VariantFilters = {},
   maxCandidates = 12,
-): Promise<ThemePageInfo[]> {
+): Promise<TopicPagesByQuery> {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { pages: [] };
+  const missing: MissingPart<TopicPageSearchPart>[] = [];
   const [portals, keywordHits] = await Promise.all([
-    searchTopicPageCollections(q).catch(() => [] as EduNode[]),
-    // Degrade like the portal leg: the keyword hits are the SUPPLEMENT here
-    // (their projection has no config ref at all), so a thrown keyword search
-    // — timeout, reset — must not discard the portals, which are the only leg
-    // that can surface a Themenseite. Same guard as searchAll's.
-    searchCollections(q, 10).catch((err) => {
+    searchTopicPageCollections(q).catch((err) => {
+      log.warn('findTopicPagesByQuery: portal listing failed, continuing without', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      missing.push({ part: 'portals', ...failureFields(err) });
+      return [] as EduNode[];
+    }),
+    // The keyword hits are the SUPPLEMENT here (their projection has no config
+    // ref at all); neither backend answering with nothing found is the one case
+    // that leaves a hole — the same rule searchAll applies to its bucket.
+    searchCollectionsResult(q, 10).then((found) => {
+      if (found.nodes.length === 0 && found.unreachable.length > 0) missing.push({ part: 'collections', code: 'upstream_error' });
+      return found.nodes;
+    }, (err) => {
       log.warn('findTopicPagesByQuery: keyword collection search failed, continuing without', {
         error: err instanceof Error ? err.message : String(err),
       });
+      missing.push({ part: 'collections', ...failureFields(err) });
       return [] as EduNode[];
     }),
   ]);
@@ -71,10 +102,17 @@ export async function findTopicPagesByQuery(
   // wave) — the dominant cost of both callers. Share TOPIC_POOL with the
   // Mode-C fan-out instead of adding a second knob: it is the same kind of
   // work, bounded by the same upstream.
-  const pages = await mapPool(candidateIds, TOPIC_POOL, (cId) => getCollectionThemePages(cId, filters));
+  let candidateFailure: unknown;
+  const pages = await mapPool(candidateIds, TOPIC_POOL, (cId) =>
+    getCollectionThemePages(cId, filters).catch((err) => {
+      log.warn('findTopicPagesByQuery: candidate unreadable', { error: err instanceof Error ? err.message : String(err) });
+      candidateFailure ??= err;
+      return null;
+    }));
+  if (candidateFailure !== undefined) missing.push({ part: 'candidates', ...failureFields(candidateFailure) });
   const results: ThemePageInfo[] = [];
   for (const p of pages) if (p) results.push(...p);
-  return results;
+  return missing.length ? { pages: results, missing } : { pages: results };
 }
 
 /** One swimlane with its resolved content cards. */
@@ -101,6 +139,12 @@ export interface SwimlanePayload {
   swimlanes: ResolvedSwimlane[];
   /** Only on an empty payload: why there is nothing to render (TopicPageMiss). */
   reason?: string;
+  /**
+   * Only on the by-query path: the parts of the page search that did not
+   * answer. On an empty payload the miss is then no finding; beside a page, a
+   * better-matching one may have been among what was not read.
+   */
+  missing?: MissingPart<TopicPageSearchPart>[];
 }
 
 /** Cap on resolved swimlanes per call. */

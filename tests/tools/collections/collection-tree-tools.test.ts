@@ -11,6 +11,7 @@ import { ORDER_POSITION_PROPERTY } from '../../../src/repo/repo-node.js';
 import type { EduNode } from '../../../src/repo/repo-types.js';
 import { RESTRICTED_NOTICE } from '../../../src/services/collection-traversal.js';
 import { TREE_INCOMPLETE_NOTICE } from '../../../src/tools/collections/collection-tree-list.js';
+import { _resetContentStoreProbe } from '../../../src/services/repo-features.js';
 import { stopSkillRegistryCache } from '../../../src/services/skill-registry-cache.js';
 import { DESCRIPTIONS_ONLY_NOTE } from '../../../src/nodes/formatter.js';
 import { connectedClient, installFetchMock, makeNode, toolText, type MockResult } from '../../fetchMock.js';
@@ -41,6 +42,11 @@ function repository(tree: Record<string, EduNode[]>, overrides: (url: string) =>
     return page(all.slice(skip, skip + Number(param(url, 'maxItems') ?? 100)), all.length);
   });
   return { mock, calls };
+}
+
+/** The machine-readable code of an error answer. */
+function errorCode(r: unknown): string | undefined {
+  return (r as { structuredContent?: { error?: { code?: string } } }).structuredContent?.error?.code;
 }
 
 async function call(name: string, args: Record<string, unknown>) {
@@ -116,7 +122,7 @@ test('list_collection_tree: a record or plain folder as the start is not_a_colle
     try {
       const r = await call('list_collection_tree', { nodeId: 'top' });
       assert.equal(r.isError, true);
-      assert.match(toolText(r), new RegExp(`\\(${code}\\)$`));
+      assert.equal(errorCode(r), code);
       assert.doesNotMatch(toolText(r), /keine Untersammlungen/);
     } finally { mock.restore(); }
   }
@@ -124,7 +130,7 @@ test('list_collection_tree: a record or plain folder as the start is not_a_colle
   try {
     const r = await call('list_collection_tree', { nodeId: 'top' });
     assert.equal(r.isError, true);
-    assert.match(toolText(r), /\(forbidden\)$/);
+    assert.equal(errorCode(r), 'forbidden');
   } finally { mock.restore(); }
 });
 
@@ -167,7 +173,7 @@ test('get_collection_overview: a failing part is named and the rest still comes'
   try {
     const r = await call('get_collection_overview', { collectionId: 'coll', include: ['breadcrumb', 'subcollections'] });
     const o = structured<Overview>(r);
-    assert.deepEqual(o.missing, [{ part: 'breadcrumb', code: 'upstream_busy' }]);
+    assert.deepEqual(o.missing, [{ part: 'breadcrumb', code: 'upstream_busy', retryAfter: 10 }]);
     assert.equal(o.subcollections?.length, 2);
     assert.match(toolText(r), /Nicht geladen: breadcrumb \(upstream_busy\)/);
   } finally { mock.restore(); }
@@ -181,7 +187,7 @@ test('get_collection_overview: the head decides — not found, refused, not a co
     try {
       const r = await call('get_collection_overview', { collectionId: 'coll' });
       assert.equal(r.isError, true);
-      assert.match(toolText(r), new RegExp(`\\(${code}\\)$`));
+      assert.equal(errorCode(r), code);
       assert.ok(calls.every(u => u.includes('/metadata')), calls.join('\n'));
     } finally { mock.restore(); }
   }
@@ -201,12 +207,16 @@ test('get_collection_overview: more sub-collections than listed are disclosed; m
   } finally { mock.restore(); }
 });
 
-wloTest('get_collection_overview: the collection-text outline stops at two levels and costs no read of its own', async () => {
+wloTest('get_collection_overview: the collection-text outline stops at two levels and costs no read of the node of its own', async () => {
   stopSkillRegistryCache();
   // One H1 (the title) makes H2 the main level: H3 is depth 1, H4 depth 2 and left out.
   const TEXT = '# Optik\n\nEinleitung.\n\n## Licht\n\nText.\n\n### Tiefer\n\nMehr.\n\n#### Am tiefsten\n\nNoch mehr.\n\n## Linsen\n\nText.';
   const head = branch('coll', 'Optik', { 'ccm:oeh_collection_compendium_text': [TEXT] });
-  const { mock, calls } = repository(SUBS, u => (u.includes('/coll/metadata') ? { json: { node: head } } : undefined));
+  // The repository has no content endpoint (the availability probe answers 404),
+  // so the text is the ordinary property of the head read.
+  const { mock, calls } = repository(SUBS, u => (u.includes('/coll/metadata') ? { json: { node: head } }
+    : u.includes('property=cm:title') ? { status: 404, json: {} } : undefined));
+  _resetContentStoreProbe();
   try {
     const r = await call('get_collection_overview', { collectionId: 'coll', include: ['collectionText'] });
     const o = structured<Overview>(r);
@@ -214,8 +224,9 @@ wloTest('get_collection_overview: the collection-text outline stops at two level
     assert.equal(o.collectionText?.chars, TEXT.length);
     assert.equal(o.collectionText?.tocDepthLimited, true);
     assert.deepEqual(o.collectionText!.toc.map(t => t.title), ['Licht', 'Tiefer', 'Linsen']);
-    assert.equal(calls.length, 1);
-  } finally { mock.restore(); }
+    assert.equal(calls.filter(u => u.includes('/metadata')).length, 1, 'the node is read once');
+    assert.equal(calls.length, 2, 'plus the availability probe, which is asked once per process');
+  } finally { mock.restore(); _resetContentStoreProbe(); }
 });
 
 wloTest('get_collection_overview: no approved skill says so, without the "not the instruction" note', async () => {

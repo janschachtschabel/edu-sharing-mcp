@@ -13,6 +13,7 @@ import {
 } from '../../repo/repo-api.js';
 import { repoFetch, HEADERS } from '../../repo/repo-fetch.js';
 import { toolText } from '../tool-text.js';
+import { failureCode } from '../../services/failure-code.js';
 
 export function registerHealthTool(server: McpServer): void {
   server.tool(
@@ -45,11 +46,14 @@ export function registerHealthTool(server: McpServer): void {
         return { content: [{ type: 'text' as const, text: JSON.stringify(payload) }] };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        // The health answer keeps its own JSON shape; `code` is the same
+        // classification every other error answer carries.
         const payload = {
           ok: false,
           repositoryUrl: REPOSITORY_URL,
           baseUrl: BASE_URL,
           error: msg,
+          code: failureCode(err),
           latencyMs: Date.now() - t0,
           checkedAt: new Date().toISOString(),
         };

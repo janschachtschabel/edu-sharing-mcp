@@ -75,7 +75,15 @@ export interface TopicPagePlan {
 
 export type PlanResult =
   | { ok: true; plan: TopicPagePlan }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; code: PlanRefusalCode };
+
+/**
+ * Why a plan was refused, as the code the tool answers with: the collection is
+ * not there or not readable (`not_found`), a read the decision needs did not
+ * answer (`upstream_error`), the request names something this page cannot do
+ * (`rejected`), or the page already renders that variant (`nothing_to_do`).
+ */
+export type PlanRefusalCode = 'not_found' | 'upstream_error' | 'rejected' | 'nothing_to_do';
 
 /**
  * Work out what would change, refusing anything the repository would accept but
@@ -92,13 +100,14 @@ export async function planRenderedVariant(
 ): Promise<PlanResult> {
   const collection = await getNodeMetadata(collectionId, OWNER_PROPS);
   if (!collection) {
-    return { ok: false, reason: `Die Sammlung „${sanitizeText(collectionId)}“ wurde nicht gefunden oder ist nicht lesbar.` };
+    return { ok: false, code: 'not_found', reason: `Die Sammlung „${sanitizeText(collectionId)}“ wurde nicht gefunden oder ist nicht lesbar.` };
   }
   const props = collection.properties ?? {};
   const ref = props['ccm:page_config_ref']?.[0];
   if (!ref) {
     return {
       ok: false,
+      code: 'rejected',
       reason: `Die Sammlung „${sanitizeText(collectionId)}“ ist keine Themenseite — sie hat kein ` +
         'ccm:page_config_ref und damit keine Varianten, zwischen denen gewählt werden könnte.',
     };
@@ -113,6 +122,7 @@ export async function planRenderedVariant(
   if (!listing.reachable) {
     return {
       ok: false,
+      code: 'upstream_error',
       reason: `Die Varianten der Themenseite „${pageTitle}“ konnten nicht gelesen werden. Ob „` +
         `${sanitizeText(variantId)}“ dazugehört, ist damit offen — es wurde nichts geändert.`,
     };
@@ -127,6 +137,7 @@ export async function planRenderedVariant(
     const known = variants.map(v => `${titleOf(v)} (${sanitizeText(v.ref?.id ?? '?')})`).join(', ');
     return {
       ok: false,
+      code: 'rejected',
       reason: `Die Variante „${sanitizeText(variantId)}“ gehört nicht zur Themenseite „${pageTitle}“. ` +
         (known ? `Verfügbar: ${known}.` : 'Diese Themenseite hat keine nutzbare Variante.'),
     };
@@ -134,7 +145,7 @@ export async function planRenderedVariant(
 
   const folder = await getNodeMetadata(folderId, [PROPERTY]);
   if (!folder) {
-    return { ok: false, reason: `Die Seitenkonfiguration von „${pageTitle}“ war nicht lesbar — es wurde nichts geändert.` };
+    return { ok: false, code: 'upstream_error', reason: `Die Seitenkonfiguration von „${pageTitle}“ war nicht lesbar — es wurde nichts geändert.` };
   }
   const raw = folder.properties?.[PROPERTY]?.[0];
   const current = parsePageConfigOrder(raw);
@@ -150,6 +161,7 @@ export async function planRenderedVariant(
   if (current.defaultId && current.defaultId === wanted) {
     return {
       ok: false,
+      code: 'nothing_to_do',
       reason: `Die Themenseite „${pageTitle}“ rendert „${nameOf(target, wanted)}“ bereits — es gibt nichts zu ändern.`,
     };
   }
@@ -160,7 +172,7 @@ export async function planRenderedVariant(
   } catch (err) {
     // The transform refuses rather than repairs — an editorial document we
     // cannot read is one we must not overwrite.
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, code: 'rejected', reason: err instanceof Error ? err.message : String(err) };
   }
 
   const currentId = current.defaultId || current.order[0] || '';

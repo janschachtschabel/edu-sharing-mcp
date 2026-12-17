@@ -20,17 +20,22 @@
  * and a lone string reaching the API is one of the ways a write vanishes.
  */
 
-import { resolveVocab, listVocab, type VocabKey } from '../../vocabs/vocabs.js';
+import { resolveVocabMatch, listVocab, type VocabKey } from '../../vocabs/vocabs.js';
+import { suggestEntries, lookupVocabularyHint } from '../../vocabs/vocab-suggest.js';
 import { scaleEntry, scaleKeys } from '../../vocabs/vocabs-quality-scale.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
 import { validateContentTypes } from './fields-lrt.js';
 import {
-  DIMENSIONS, collectionTextWriteProperty, dimension, humanVerdicts, qualityAspects, writeProperty, writableVocabularies,
+  DIMENSIONS, collectionTextContentWriteProperty, collectionTextWriteProperty, dimension, humanVerdicts, qualityAspects, writeProperty, writableVocabularies,
   type Dimension, type QualityAspect,
 } from '../../profile/profile.js';
 
-/** Which endpoint can actually write a property. */
-export type FieldRoute = 'mds' | 'property';
+/**
+ * Which endpoint can actually write a property: the metadata endpoint, the
+ * property endpoint (which bypasses the metadata set), or the property-content
+ * endpoint (a text kept beside the record, sent as `text/plain`).
+ */
+export type FieldRoute = 'mds' | 'property' | 'content';
 
 export interface FieldSpec {
   /** German label, used in the confirmation preview the user reads. */
@@ -49,7 +54,19 @@ export type FieldValidation =
        */
       note?: string;
     }
-  | { ok: false; reason: string };
+  | {
+      ok: false;
+      reason: string;
+      /**
+       * Every value a vocabulary refused, each with the entries near it, named
+       * as this same check accepts them. All of them, not the first: a list of
+       * three with two wrong is corrected in one round.
+       */
+      refused?: RefusedValue[];
+    };
+
+/** A vocabulary value the write refused, and what the caller may have meant. */
+export interface RefusedValue { value: string; suggestions: string[] }
 
 /**
  * Licence keys edu-sharing accepts. Both the underscore and the space spelling
@@ -175,6 +192,10 @@ export const WRITABLE_FIELDS: Record<string, FieldSpec> = {
   ...(collectionTextWriteProperty()
     ? { [collectionTextWriteProperty()!]: { label: 'Kompendialtext', route: 'property' as const } }
     : {}),
+  // The same text in the repository's content store, where the instance has one.
+  ...(collectionTextContentWriteProperty()
+    ? { [collectionTextContentWriteProperty()!]: { label: 'Kompendialtext', route: 'content' as const } }
+    : {}),
   // A COLLECTION's own title and description. Listed because this server
   // already writes both — `collectionBody` sends `cm:title`, `writeDescription`
   // sends `cm:description` — and a write surface that does not name what it
@@ -237,6 +258,7 @@ const MAX_LENGTH: Record<string, number> = {
   'cm:title': 255,
   'cm:description': 20_000,
   ...(collectionTextWriteProperty() ? { [collectionTextWriteProperty()!]: 100_000 } : {}),
+  ...(collectionTextContentWriteProperty() ? { [collectionTextContentWriteProperty()!]: 100_000 } : {}),
   ...(writeProperty('publisher') ? { [writeProperty('publisher')!]: 255 } : {}),
   'cclom:general_keyword': 255,
   'ccm:lifecyclecontributer_author': 1_000,
@@ -367,7 +389,7 @@ export function validateField(property: string, input: string | string[]): Field
 
   const vocab = FIELD_VOCAB[property];
   if (vocab) {
-    const resolved = vocabularyUris(values, vocab, spec.label);
+    const resolved = vocabularyUris(values, vocab, spec.label, lookupNameOf(property, vocab));
     if (resolved.ok && vocab === 'qualityFinding') {
       const human = resolved.values.find(uri => HUMAN_VERDICTS.has(uri));
       if (human) {
@@ -461,22 +483,75 @@ function scalePositions(values: string[], property: string, label: string): Fiel
 }
 
 /**
+ * The name `lookup_vocabulary` lists a written field's vocabulary under: the
+ * dimension's own name (the content type's is `lrt`), else the table's.
+ */
+function lookupNameOf(property: string, table: VocabKey): string {
+  const name = DIMENSIONS.find(n => dimension(n)?.property === property);
+  if (!name) return table;
+  return name === 'learningResourceType' ? 'lrt' : name;
+}
+
+/**
  * Resolve labels to vocabulary URIs and refuse anything the vocabulary does not
- * contain — including a well-formed URI from somewhere else. `resolveVocab`
+ * contain — including a well-formed URI from somewhere else. `resolveVocabMatch`
  * passes unknown `http…` inputs through, which is right for search (a filter
  * that matches nothing is harmless) and wrong for a write.
+ *
+ * A value is taken by its name, a listed alias or its URI only. The substring
+ * guess a search lives with would store "Wirtschaft" as Agrarwirtschaft here,
+ * and these fields REPLACE what a record carries. The guess is not thrown
+ * away: it leads the candidates, and whoever asked chooses.
  */
-function vocabularyUris(values: string[], vocab: VocabKey, label: string): FieldValidation {
-  const known = new Set(listVocab(vocab).map(e => e.uri));
+function vocabularyUris(values: string[], vocab: VocabKey, label: string, lookupName: string): FieldValidation {
+  const entries = listVocab(vocab);
+  const known = new Set(entries.map(e => e.uri));
+  // What may be OFFERED: for a quality finding never a human verdict — the
+  // write refuses those, and a candidate is a promise that it will be taken.
+  const offerable = vocab === 'qualityFinding' ? entries.filter(e => !HUMAN_VERDICTS.has(e.uri)) : entries;
   const out: string[] = [];
+  const refused: RefusedValue[] = [];
   for (const v of values) {
-    const uri = resolveVocab(v, vocab);
-    if (!uri || !known.has(uri)) {
-      return reject(`„${quote(v)}“ kommt im Vokabular für „${label}“ nicht vor.`);
+    const hit = resolveVocabMatch(v, vocab);
+    if (hit && hit.match !== 'fuzzy' && known.has(hit.value)) {
+      out.push(hit.value);
+      continue;
     }
-    out.push(uri);
+    // Not for a quality finding: there the guess for "keine Auffälligkeiten
+    // gefunden" is "Auffälligkeiten gefunden", its opposite.
+    const guessed = hit?.match === 'fuzzy' && vocab !== 'qualityFinding' ? hit.value : undefined;
+    refused.push({ value: v, suggestions: candidatesFor(v, offerable, guessed) });
   }
-  return { ok: true, values: out };
+  if (refused.length > 0) {
+    return {
+      ok: false,
+      reason: refused.map(r => `„${quote(r.value)}“ kommt im Vokabular für „${label}“ nicht vor.`
+        + (r.suggestions.length ? ` Meintest du: ${r.suggestions.join(', ')}?` : lookupVocabularyHint(lookupName))).join(' '),
+      refused,
+    };
+  }
+  // Two spellings of one entry are one value.
+  return { ok: true, values: [...new Set(out)] };
+}
+
+/** How many near entries a refusal names — enough to choose from, few enough to read. */
+const MAX_CANDIDATES = 5;
+
+/**
+ * The entries to offer for a refused value, as LABELS, each entry once
+ * whichever of its spellings was near. The search's guess leads, then what
+ * `suggestEntries` finds.
+ */
+function candidatesFor(
+  input: string,
+  entries: ReadonlyArray<{ uri: string; label: string; aliases: string[] }>,
+  guessedUri: string | undefined,
+): string[] {
+  const ranked = [
+    ...entries.filter(e => e.uri === guessedUri),
+    ...suggestEntries(input, entries),
+  ];
+  return [...new Set(ranked.map(e => e.label))].slice(0, MAX_CANDIDATES);
 }
 
 /**

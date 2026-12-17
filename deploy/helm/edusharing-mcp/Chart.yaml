@@ -1,0 +1,22 @@
+apiVersion: v2
+name: edusharing-mcp
+description: >-
+  edu-sharing MCP server: access to one edu-sharing repository for MCP clients.
+  Exactly one instance by design (state lives in process memory).
+type: application
+# Chart version = appVersion = package.json "version" (pinned by
+# tests/guards/helm-chart.test.ts): one chart per version of the service.
+# appVersion is the default image tag.
+version: 2.0.0
+appVersion: "2.0.0"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - mcp
+  - edu-sharing
+# The platform's helpers for names, labels, image prefix and NetworkPolicy
+# (IT rules of 2026-12-02 §2). Loads without a login; `helm dependency build`
+# (Chart.lock pins it).
+dependencies:
+  - name: edu_sharing-community-common-lib
+    repository: https://artifacts.edu-sharing.com/repository/helm/
+    version: 1.x.x

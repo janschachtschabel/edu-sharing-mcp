@@ -51,14 +51,14 @@ end users) may be bilingual DE/EN.
 ## Active plan
 
 - **Kern-Umbau: neutral edu-sharing core, WLO as profile — Q1–Q5 DONE
-  (2026-12-04 … 12-07) on branch `core`:** working notes and the "Stand Q…"
-  history in `docs/edusharing-core-mcp-ziel.md` (local, not committed);
-  user and developer guide `docs/PROFILES.md`. Rules that bind any change:
+  (2026-12-04 … 12-07) on branch `core`:** user and developer guide
+  `docs/PROFILES.md`. Rules that bind any change:
   - **The core names no WLO feature.** A tool, parameter, REST route,
     instruction sentence or text exists for an instance only if its profile and
     configuration can serve it — one table, `src/server/capabilities.ts`
     (`skills`, `collectionText`, `collectionTextWrite`, `publisher`,
-    `textExtraction`, `wikipedia`, `sourceUrlSearch`), applied at registration
+    `textExtraction`, `wikipedia`, `sourceUrlSearch`, `bapiFlows` — the last from
+    `BAPI_FLOWS`, gating `start_flow`/`list_flows`/`flow_status`/`cancel_flow`), applied at registration
     (`apps/tool-defaults.ts`), in `profileParams` and in `restRoutes`. A tool
     that could only answer "not available here" is not listed.
   - **WLO's wording and pages are profile data.** The base text catalog is
@@ -91,11 +91,19 @@ end users) may be bilingual DE/EN.
     `page_variant` query (200; an unknown query answers 400), so topic pages are
     a core feature; an instance without any simply finds none.
 
-- **Migration release/v1.7.0 → `core` — fixes DONE (2026-12-04), features open:**
-  `docs/release-1.7-migration.md` lists what was ported (six
-  commits), deliberate deviations, the B-list of new features with effort
-  estimates, and what is not to be ported. Read it before touching anything
-  from release/v1.7.0.
+- **Migration release/v1.7.0 + v1.8.0 → `core` — DONE as far as it goes
+  without demand or measurement (2026-12-14):** every ported item is in
+  `CHANGELOG.md` under `[Unreleased]` ("ported from release/…"). Still open:
+  the b-api flow live measurements (`tests/live/bapi-flows.test.ts`; a run of
+  `start_flow` writes and needs the user's explicit go-ahead). Ported
+  2026-12-16 (`docs/plans/2026-12-16-plan-runner-and-many-tools.md`): the plan
+  runner and the seven batch tools (`update_contents`, `add_to_collections`,
+  `remove_from_collections`, `submit_contents`, `attach_fulltexts`,
+  `create_collection_tree`, `delete_collections`); their live tests
+  (`tests/live/collection-structure.test.ts`) passed 6/6 on 2026-12-17 against
+  the local backend (stock profile; not yet run against staging). Still deferred until there is demand: file batch upload and the
+  order/move/proposal tools. Not to be ported: `WLO_AUTH_HEADER`, `X-WLO-Client-Address`,
+  `/auth/session`.
 
 The current rebuild/extension is designed in:
 - **Status (READ FIRST on resume): `docs/plans/STATUS.md`** — live progress
@@ -115,7 +123,11 @@ The current rebuild/extension is designed in:
   Targets **staging**. Six rules bind the implementation and still bind any
   change to it: every write reads back (three edu-sharing mechanisms discard a
   write while answering `200`); every mutation is confirmed two-step (preview +
-  single-use token) before it happens, and EVERYTHING the call will send must be
+  single-use token, bound to the identity that previewed it; the one exception
+  is a PLAN key of the seven batch tools, which the same identity may present
+  again within 30 minutes to continue the stored plan or replay its result —
+  decided 2026-12-16, in memory on one instance) before it happens, and
+  EVERYTHING the call will send must be
   in the previewed change set, because the token is bound to a fingerprint of it
   (a free-text note beside the change set is an approval for text nobody saw);
   write tools refuse at call time — and since 2026-08-05 they are LISTED for
@@ -190,7 +202,7 @@ The current rebuild/extension is designed in:
   rejection forward, and a failed write is undone rather than left granting what
   it could not record.
 
-- **OAuth 2.1 für alle Clients — IN ARBEIT, P1–P4 fertig, nur P5 (live + Doku) offen (2026-08-05):**
+- **OAuth 2.1 für alle Clients — VOLLSTÄNDIG (P1–P5; ein Punkt halb belegt: die Anmeldung mit einem echten WLO-Konto durch Claude, siehe die Aufgabendatei) (2026-08-05):**
   - Design: `docs/plans/2026-08-05-mcp-oauth-design.md`
   - Tasks:  `docs/plans/2026-08-05-mcp-oauth-tasks.md` (17 tasks, 5 packages)
 
@@ -396,8 +408,8 @@ The current rebuild/extension is designed in:
   indistinguishable from an empty collection. The page now carries the sentences
   through `warnings`, and the counts come from the UNPROJECTED envelope, because
   `fields` may drop `licenseFilter` and a disclosure that disappears when the
-  response is trimmed is no disclosure. Counting the paths is the check: three
-  MCP tools plus `/api/search` (JSON and HTML) plus `/api/collection`.
+  response is trimmed is no disclosure. Counting the paths is the check: four
+  MCP tools (`search_all`, `search_content`, `search_content_many`, `search_within_collection`) plus `/api/search` (JSON and HTML) plus `/api/collection`.
   `search_within_collection` deliberately has no paging notice — it slices
   ONE locally filtered list, so its paging is a real partition.
   `content.licenseFilter` exists exactly when a licence was given AND the content
@@ -455,7 +467,7 @@ The current rebuild/extension is designed in:
   a document of store refs is not something a person can check in a preview.
 
 - **Skill-Registry pro Inhaltssammlung — CODE COMPLETE (P0–P3, 2026-08-10);
-  only the live `:::` run is open, and it waits on editorial work:**
+  the `:::` path is live-verified (2026-08-12, see below):**
   - Design: `docs/plans/2026-08-10-skill-registry-design.md`
   - Tasks:  `docs/plans/2026-08-10-skill-registry-tasks.md` (12 Aufgaben, 4 Phasen)
 
@@ -608,8 +620,9 @@ The current rebuild/extension is designed in:
   `nodeType === 'collection'`), the server instructions, and cross-references
   pinned in `tests/tools/tool-descriptions.test.ts`. The lookup then happens once, for
   the one collection in play, rather than for all five. Three rules bind any
-  change: `WLO_REGISTRY_IN_SEARCH` is read INSIDE `searchAll`, not at the three
-  call sites; a new `FormattedNode` field
+  change: the registry switch is read INSIDE `searchAll`, not at the three
+  call sites (it was `WLO_REGISTRY_IN_SEARCH`, retired with the registry cache
+  below; `includeSkillRegistry` follows the same rule); a new `FormattedNode` field
   must be DECLARED in `formattedNodeSchema`, because zod strips unknown keys and
   the field would vanish from every `structuredContent` with nothing failing
   (found in this diff); and the measured cost is **~1.0–1.4 s** per search, not
@@ -652,7 +665,7 @@ The current rebuild/extension is designed in:
   `{id,title,url}` shape has nowhere to put it).
 
 - **Skill-Registry-Cache — COMPLETE (2026-08-11), inkl. Review (8 Befunde) und
-  Live-Lauf gegen Staging; offen ist nur der `:::`-Pfad (0 Registries vorhanden):**
+  Live-Lauf gegen Staging; der `:::`-Pfad ist seit 2026-08-12 live belegt, siehe oben):**
   - Design: `docs/plans/2026-08-11-skill-registry-cache-design.md`
   - Tasks:  `docs/plans/2026-08-11-skill-registry-cache-tasks.md` (11 Aufgaben, 4 Phasen)
 
@@ -698,10 +711,11 @@ The current rebuild/extension is designed in:
   (5) **The cache starts ONLY from `http.ts`/`stdio.ts`**, never at module load —
   a timer firing on import hits the network in every test and `tests/netguard.mjs`
   fails the run. Pinned by `tests/guards/shared-rule-discipline.test.ts`, which also
-  names the three files that must call `ensureRegistries`.
-  `tools/collections/browse.ts` is deliberately excluded: it renders its own line formats
-  with no registry line, so attaching would put the field in
-  `structuredContent` while the text dropped it.
+  names the four files that must call `ensureRegistries`.
+  `tools/collections/browse.ts` is deliberately excluded (since 2026-08-15 it renders
+  the registry HEAD line, but through `cachedRegistriesFor` — cache only, no live
+  fallback — because a portal list or a tree would otherwise charge a children
+  listing per collection).
 
   The review of this package (2026-08-11, 8 findings) adds three rules and they
   bind any change here. (6) **A lookup has THREE outcomes, not two.** Beside
@@ -763,11 +777,14 @@ The current rebuild/extension is designed in:
   `GET /collection/v1/collections/-home-/search` returns it every time; and the
   mds query matches `ccm:oeh_collection_compendium_text`, which the second
   endpoint does not read (6 of 6 checked). Neither searches the materials inside
-  a collection.
+  a collection. A compendium text in the repository's CONTENT store
+  (`ccm:ai_compendium`, plan `2026-12-16-ai-compendium-content.md`) is in neither
+  index, so the mds query no longer finds a collection through a text that moved
+  there; reading and writing go through `readCollectionText`.
 
   `services/collection-search.ts` is the ONE place that knows there are two, and
-  the three call sites (`services/search.ts`, `services/topic-page.ts`,
-  `tools/collections/collections.ts`) go through it — enforced by
+  the call sites (`services/search.ts`, `services/topic-page.ts`,
+  `services/collection-by-name.ts`, `tools/collections/collections.ts`) go through it — enforced by
   `tests/guards/shared-rule-discipline.test.ts`, not by this sentence. Three rules bind
   any change. (1) The name leg's own nodes are DISCARDED: that endpoint ignores
   `propertyFilter` and answers with a fixed projection without
@@ -787,9 +804,9 @@ The current rebuild/extension is designed in:
   Measured cost: +0.6 to +1.2 s on the collections leg (median of 5). Live-verified
   2026-08-11: `searchAll({query:'Optik'})` returns `9e7ae956` at position 1 of the
   **topicPages** bucket — it carries a `page_config_ref`, so that bucket is right.
-  Noted while verifying and NOT changed here: `searchAll` drops every collection
-  with a `topicPageUrl` from the collections bucket whether or not `topicPages`
-  was requested, so `include: ['collections']` never shows a Themenseite.
+  A Themenseite leaves the collections bucket ONLY when the topicPages bucket is
+  requested too (it would be listed twice); with `include: ['collections']` it
+  is an ordinary match and stays (fixed 2026-12-14).
 
 - **Relay clients and the credential limiter — P1 COMPLETE (2026-08-12); P2
   designed, not built:** `docs/plans/2026-08-12-relay-credential-limiter.md`
@@ -935,7 +952,7 @@ The current rebuild/extension is designed in:
      beschriftetes Vokabular, das Maschine von Mensch unterscheidet
      (`auto_findings` „Auffälligkeiten gefunden (Maschine)" …), und vier der
      fünf werden im Korpus bereits so benutzt (52/97, 54/98, 50/92). Sie sind
-     seither schreibbar — Vokabular `qualityFinding` in `vocabs.ts`, Felder in
+     seither schreibbar — Vokabular `qualityFinding` (Beschriftungstabelle des Profils, `profile.tables.qualityFinding` in `src/profile/profile.ts`), Felder in
      `WRITABLE_FIELDS`, Parameter `qualityCorrectness` … an
      `create_content`/`update_content`. Zwei Regeln binden das: die
      beiden MENSCH-Werte werden VERWEIGERT (der Wert benennt, wer geprüft hat,
@@ -951,8 +968,9 @@ The current rebuild/extension is designed in:
      (ERZEUGT aus dem Metadatensatz, `scripts/generate-quality-scales.mjs`) sie
      beschriftet; (b) geschrieben wird die DEKLARIERTE Form, und die ist je Feld
      verschieden — URI bei sechs Skalen, nackte Ziffer bei `currentness`; (c)
-     `login` und `relevancy_for_education` bleiben zu (0–1, echte Ja/Nein-Fragen)
-     und `ccm:containsAdvertisement` ebenfalls (0–5 deklariert, aber 69 628 von
+     `login` und `relevancy_for_education` blieben zu (0–1, echte Ja/Nein-Fragen;
+     **superseded 2026-08-19:** beide sind seither lesbar und schreibbar, als
+     `qualityLogin`/`qualityRelevance`) und `ccm:containsAdvertisement` ebenfalls (0–5 deklariert, aber 69 628 von
      69 688 Werten sind `yes`/`no` — ein Stern dort wäre die dritte Schreibweise).
      Gemessen ist auch, warum das Lesen überhaupt geht: `containsAdvertisement`
      `5` heißt **„✰✰✰✰✰ ohne Werbung"**, eine nackte „5" sagt das Gegenteil.
@@ -965,7 +983,9 @@ The current rebuild/extension is designed in:
      darf, das andere nur, was ein Satz sagt.
 
      Der Rest des Absatzes gilt unverändert. `ccm:oeh_quality_login` ist das
-     einzige saubere Qualitätsfeld und wird trotzdem nicht gelesen:
+     einzige saubere Qualitätsfeld und wurde trotzdem nicht gelesen
+     (**superseded 2026-08-19:** es wird gelesen, `src/nodes/node-quality.ts`
+     erklärt, warum die Abwägung kippte, als es schreibbar wurde):
      `ccm:conditionsOfAccess` sagt dieselbe Sache dreiwertig statt zweiwertig
      und auf mehr als der doppelten Datenmenge — beide zu lesen hieße, dieselbe
      Tatsache zweimal auszugeben, mit der Möglichkeit zu widersprechen.
@@ -981,8 +1001,9 @@ The current rebuild/extension is designed in:
      Wer Buckets SUMMIERT, prüft gegen `FACET_BUCKET_MAX`, nie gegen das Limit.
 
   **P4 ist gebaut (2026-08-17) — und der Plan hat sich beim Messen halbiert.**
-  `includeAccessInfo` an `get_node_details`/`get_nodes_details` liefert die drei
-  Felder in beiden Ausgabeformaten; `src/nodes/node-access.ts` hält, was sie SIND.
+  `includeAccessInfo` an `get_node_details`/`get_nodes_details` liefert die
+  Felder (drei zum Zeitpunkt dieser Messung, seit 2026-08-18 fünf: `ccm:price`
+  und `ccm:containsAdvertisement` kamen dazu) in beiden Ausgabeformaten; `src/nodes/node-access.ts` hält, was sie SIND.
   Drei Regeln binden jede Änderung hier:
 
   - **Keine Vokabular-Tabelle** — mit **einer** gemessenen Ausnahme, siehe den
@@ -1135,7 +1156,7 @@ The current rebuild/extension is designed in:
   es in den Live-Pfad zu schicken war ein Review-Befund (2026-08-18).
 
   **Das Budget: `REGISTRY_INLINE_MAX` (12 Zeilen) ersetzt `REGISTRY_LINES_MAX`
-  (100)** und entscheidet zwischen drei Formen — gruppiert mit nodeIds,
+  (30)** und entscheidet zwischen drei Formen — gruppiert mit nodeIds,
   Kontext-Index ohne UUIDs, Kopfzeile allein. Gedeckelt ist die OBERGRENZE, nicht
   jede Größe: innerhalb des Budgets kostet die Gruppierung eine Zeile je Kontext,
   eine kleine Registry wird dadurch etwas länger als ihre flache Liste (gemessen
@@ -1289,7 +1310,9 @@ The current rebuild/extension is designed in:
   niemals „Ziffer oder URI" — die Gegenprobe ist `containsAdvertisement/yes`, eine
   saubere URI aus einem veröffentlichten Vokabular, die unbeschriftet bleibt.
   Damit steht die Entscheidung vom 17.8. (Qualitätsfelder nicht lesen) auf einer
-  Messung statt auf einem Schluss.
+  Messung statt auf einem Schluss. (Seit 2026-08-19 gilt sie nicht mehr: alle 14
+  Qualitätsfelder werden gelesen, neun Skalen und fünf Befunde,
+  `src/nodes/node-quality.ts`.)
 
   **Die Feldfläche ist fünf Felder groß, nicht drei.** Die drei Suchmuster der
   Erhebung vom 17.8. verfehlten `ccm:price` (339 687 Belegungen, **58 %** des
@@ -1307,7 +1330,8 @@ The current rebuild/extension is designed in:
   beschriftete Aussage, und gerade die RICHTUNG ist nicht rekonstruierbar — auf
   dem einen Feld, wo sie verkehrt herum aus „werbefrei" „voller Werbung" macht.
   `labels()` verwirft deshalb einen Slug, der nur aus Ziffern besteht. Das ist
-  dieselbe Regel, aus der 11 der 14 Qualitätsfelder gar nicht gelesen werden,
+  dieselbe Regel, aus der 11 der 14 Qualitätsfelder (zum Zeitpunkt dieser
+  Messung) gar nicht gelesen wurden,
   angewandt je WERT statt je Feld — ein sauberes Feld hält gelegentlich einen
   schmutzigen. Gemessen kostet es nichts, was gebraucht wird: über 119
   Datensätze 63 Wort-Werte gegen **1** nackte Zahl, und `ccm:license_oer` (2
@@ -1326,6 +1350,8 @@ The current rebuild/extension is designed in:
   ist sauber beschriftet und auf 72 787 Datensätzen gesetzt und wird trotzdem
   **nicht** gelesen — unverändert aus dem gleichen Grund wie am 17.8.:
   `ccm:conditionsOfAccess` sagt dasselbe dreiwertig auf 198 699 Datensätzen.
+  **Superseded 2026-08-19:** `ccm:oeh_quality_login` wird inzwischen gelesen
+  (`src/nodes/node-quality.ts`, `qualityLogin` beim Schreiben).
 
   Drei Messfallen, teuer bezahlt: **`skipCount` jenseits von ~10 000 antwortet
   HTTP 500** (eine frühere Sonde schien mit 550 000 durchzukommen — sie hatte die
@@ -1398,6 +1424,60 @@ The current rebuild/extension is designed in:
   und kein Aufrufparameter: der Deckel existiert, damit eine Antwort nicht endlos
   wird, und wer ihn hochsetzen kann, hat keinen.
 
+- **Fehlercodes — VOLLSTÄNDIG (2026-12-09), Referenz `docs/ERROR-CODES.md`:**
+  Jede Fehlerantwort trägt `structuredContent.error {code, message, …}`; die
+  Codes sind Vertrag (englisch, fest), die Sätze darf ein Profil umformulieren.
+  `ERROR_CODES` (`services/failure-code.ts`) und §2 der Referenz hält
+  `tests/guards/docs-claims.test.ts` gleich. Sieben Regeln binden jede Änderung.
+  (1) **Jedes `outputSchema` wird als `anyOf: [success, error]` veröffentlicht**
+  (`withErrorBranch`, `apps/register.ts`): der SDK-Client prüft
+  `structuredContent` auch bei `isError`, und unter einem reinen Erfolgsschema
+  kam ein codierter Fehler als `-32602` an — weder Code noch Text. Nur ein
+  Client, der `listTools` gerufen hat, prüft; Tests laufen deshalb über den
+  strengen `connectedClient`. (2) **`outcomeOpen` ist bei Schreibwerkzeugen nur
+  dann `false`, wenn nachweislich nichts geschrieben wurde** — vor dem Senden
+  abgelehnt, ein 4xx außer 429, oder die Verbindung kam nie zustande
+  (`NEVER_SENT`, auch TLS). Unbekannt ist offen. (3) **Eine Teilantwort nennt,
+  was fehlt** (`missing: [{part, code, retryAfter?}]`), statt eine leere Liste
+  zu liefern, die wie „gibt es nicht" liest. Das gilt auch für eine Lesestelle,
+  die selbst nicht wirft: `getLevel0Collections` meldete einen Ausfall als
+  leere Liste, und der `topicPages`-Teil von `search_all` wartete deshalb auf
+  einen Wurf, der nie kam — darum trägt `ChildCollectionsResult` `detail`, und
+  wer werfen muss, wirft das. (4) **Ein eigener Programmierfehler** antwortet
+  `internal_error` ohne Einzelheiten (`isAccident`). Netzwerkfehler sind keine:
+  `fetch failed` — auch in der Form `fetch failed (CODE)`, die `repoFetch`
+  über `withNetworkCause` anhängt — erkennt allein `isFetchFailedMessage`;
+  ein Abgleich auf die nackte Zeichenkette verfehlt die Ursachenform.
+  (5) `get_content_text`/`get_url_text` melden einen nicht beschaffbaren Text
+  als ERFOLG mit `reason`, nicht als Fehler — ihre Widgets zeigen den Zustand.
+  (6) **`capability_missing` ist kein Fehlercode, sondern ein HINWEIS**
+  (`structuredContent.notices`, `withUnsupportedParamNotice`) neben einer
+  Erfolgsantwort; Text und Feld kommen aus EINER Auswahl
+  (`unsupportedParamNotices`), und `withErrorBranch` deklariert `notices` an
+  jeder Erfolgsform, weil ein strenger Client sonst ablehnt. (7) Ein Widget
+  entscheidet „fehlgeschlagen" VOR dem Renderer (`shared/failure.ts`,
+  `host.timedOut()`), wie „lädt noch": sonst wird ein Ausfall zu „Keine
+  Treffer“. Druckt nichts aus der Nutzlast.
+
+- **Aufrufe über die B-API, `TRUSTED_PROXY_CIDRS`, Helm-Chart — DONE
+  (2026-12-11; Konzept „Nutzerkontext und B-API als Router“, Confluence ESS
+  2448719912, M6/M8):**
+  Three rules bind any change. (1) The b-api's delegation token
+  (`Bearer bdt_…`, `X-Bapi-Delegation`) is NO login: no 401, never upstream,
+  and a call through the b-api without a person of its own is the repository's
+  GUEST, never the service account (`auth/bapi-delegation.ts`; every entry
+  point reads a login through `ownAuthorization` — guard in
+  `shared-rule-discipline.test.ts`). (2) `clientKey` walks X-Forwarded-For
+  hops only while the address in hand is in `TRUSTED_PROXY_CIDRS`, and stops at
+  a hop that is no plain address. (3) The chart (`deploy/helm/edusharing-mcp/`)
+  must let every variable `docker-compose.yml` passes be set, keep credentials
+  in `config.existingSecret` only, and its alerts may name only series and
+  label values the source emits (`tests/guards/helm-chart.test.ts`). Linted and
+  rendered with helm 3.22, not installed on a cluster. A stop signal drains
+  running requests AND running tool calls (`server/shutdown.ts`,
+  `server/work-in-flight.ts`) for up to `SHUTDOWN_GRACE_MS`; every platform
+  grace period must exceed it (compose 75 s, chart 90 s — pinned by tests).
+
 Per-package close-out (user protocol): at the end of EACH phase, update
 `STATUS.md`, keep it linked here, then stop and let the user clear context
 before the next package.
@@ -1443,7 +1523,8 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
   upstream; a single-file run has no such guard. `npm run test:coverage` runs the
   same suite with the runner's coverage report. `npm run test:live` runs
   `tests/live/*.test.ts` (write-contract tests against a REAL repository —
-  staging only, enforced in the test file; needs the service credential from
+  test instances only — staging and the local backend, the allow-list
+  `LIVE_HOSTS` in `tests/live/guard.ts`; needs the service credential from
   `.env`; never part of `npm test` or CI, which have no credential). It exists
   because the offline suite proves only that the code sends what we decided to
   send, never that the repository accepts it — the gap that cost
@@ -1459,7 +1540,7 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
 
 - ESM everywhere: intra-project imports MUST use the `.js` extension
   (`./tools/collections/collections.js`) even though the source is `.ts` — NodeNext requires it.
-- Each tool group lives in `src/tools/<area>.ts` and exports a
+- Each tool group lives in `src/tools/<category>/<module>.ts` and exports a
   `register<Area>Tool(s)(server)` function; `src/server.ts` assembles them and
   registration order = display order in `tools/list`.
 - Tools return either Markdown or JSON (`outputFormat` param); a trailing
@@ -1475,7 +1556,7 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
 - Config is env-only (`REPOSITORY_URL`, `PORT`, `RATE_LIMIT_RPM`, …); no secrets
   in code. See `.env.example`.
 - Tool titles, descriptions and parameter descriptions live beside their
-  module in `src/tools/<module>.texts.ts` (merged by `src/texts/tool-texts.ts`)
+  module in `src/tools/<category>/<module>.texts.ts` (merged by `src/texts/tool-texts.ts`)
   and are read with `toolText('<tool>.<field>')`
   (`src/tools/tool-text.ts`) at REGISTRATION time — never at module load, or text
   layers registered later cannot apply (`tests/tools/tool-text.test.ts` checks this
@@ -1497,15 +1578,18 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
 
 - `src/server.ts` — transport-agnostic `createMcpServer({ issuer })` factory; the
   only place tools are wired up. It takes NO write mode and no credential: every
-  tool, curation included, is registered unconditionally, and the write gate runs
-  at CALL time in `registerCurationTool`. (An earlier version did decide
+  tool, curation included, is registered independent of any write mode — whether a
+  tool exists at all follows the instance's capabilities (`src/server/capabilities.ts`,
+  e.g. `update_collection_text` needs `collectionTextWrite`, the b-api flow tools
+  `bapiFlows`) and the operator's `DISABLED_TOOLS`/`DISABLE_UNSAFE_TOOLS` — and the
+  write gate runs at CALL time in `registerCurationTool`. (An earlier version did decide
   registration by write mode; that is what 2026-08-05 reversed, and the
   measurement is in the write-support block above — a tool nobody sees is a login
   nobody starts.) Two thin entry points connect a
   transport to it: `stdio.ts` (local/Docker) and `http.ts` (self-hosted
   Streamable HTTP + rate limit + body cap — the production path).
-- `src/tools/<category>/*` (search, collections, nodes, topic-pages, skills, curation, external, system) — the read tools, registered by capability (32 under the WLO profile with a
-  text-extraction service, 25 on stock edu-sharing; see Kern-Umbau above), of
+- `src/tools/<category>/*` (search, collections, nodes, topic-pages, skills, curation, external, system, bapi) — the read tools, registered by capability (33 under the WLO profile with a
+  text-extraction service, 26 on stock edu-sharing; see Kern-Umbau above), of
   which `get_url_text` needs `TEXT_EXTRACTION_URL`, is declared `unsafe` and is
   removable via `DISABLE_UNSAFE_TOOLS`;
   `search` gains the `search_all` buckets + widget and `fetch` the full
@@ -1518,14 +1602,16 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
   convention shape therefore stays first and untouched in both modes, pinned by
   `tests/tools/search/tools-knowledge-rich.test.ts`;
   `search_skill` becomes `get_skill_for_task` under
-  `SKILL_TOOL_MODE=one-tool`, while `get_skill` stays registered) plus the curation tools (`curation-*.ts`, 14 under WLO, 13 on stock without `update_collection_text`,
-  registered unconditionally and gated at call time; `curation-shared.ts` holds
+  `SKILL_TOOL_MODE=one-tool`, while `get_skill` stays registered) plus the curation tools (`curation-*.ts`, 23 under WLO, 22 on stock without `update_collection_text`; these counts exclude the four b-api tools of `tools/bapi/bapi-flows.ts`, which also go through `registerCurationTool` and appear only with `BAPI_FLOWS`,
+  registered by capability, never by write mode, and gated at call time; `curation-shared.ts` holds
   `registerCurationTool` (the gate + the `oauth2` declaration) and the
-  two-step preview/confirm/report they share, `curation-fields.ts` the 13-field
-  write surface both editing and proposing draw from), grouped by responsibility (collections,
+  two-step preview/confirm/report they share, `curation-fields.ts` the 27-parameter
+  write surface — 13 base fields plus 14 quality fields — both editing and proposing draw from), grouped by responsibility (collections,
   content-search, node-details, node-relations, vocabulary, topic-pages,
   topic-pages-present, topic-page-content, browse, compendium, wikipedia,
-  collection-stats, health, knowledge, skills) + `shared.ts`.
+  collection-stats, collection-overview, collection-tree-list, content-count,
+  content-search-many, find-by-url, auth, bapi-flows, the batch `curation-*-many`
+  tools, health, knowledge, skills) + `shared.ts`.
   The Apps-SDK display tools are registered via `src/apps/register.ts`.
   A tool module holds its schema and its rendering, never an algorithm: bounded
   traversals a tool would otherwise inline live in `src/services/`
@@ -1559,7 +1645,7 @@ reuse; add ChatGPT `search`/`fetch` tools; Docker/vServer deploy with real SSE.
   handler and is reported (`unsupported`) or refused — never dropped by schema
   validation. Descriptions and server instructions name only offered filters;
   `tools/list` has one snapshot per built-in profile. User and developer guide:
-  `docs/PROFILES.md`; design and steps: `docs/edusharing-core-mcp-ziel.md` §24.
+  `docs/PROFILES.md`.
 - `src/services/collection-search.ts` — "which collections match this word?",
   asked of BOTH repository backends and merged. The one place that knows there
   are two; see the plan entry above for the three rules that bind it.

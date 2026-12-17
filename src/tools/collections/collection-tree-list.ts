@@ -14,8 +14,9 @@ import {
   FLAT_TREE_DEPTH_MAX, FLAT_TREE_LISTINGS_MAX, FLAT_TREE_PAGE_MAX, FLAT_TREE_PARENTS_NAMED_MAX, FLAT_TREE_SKIP_MAX,
   NotACollectionError, listCollectionTree, type FlatTree,
 } from '../../services/collection-tree-flat.js';
-import { failureCode } from '../../services/failure-code.js';
-import { toolError } from '../shared.js';
+import { withResolvedCollection } from '../../apps/outputSchemas.js';
+import { codedErrorResult, toolError } from '../shared.js';
+import { collectionArgSchema, withCollectionByName } from './collection-arg.js';
 import { toolText } from '../tool-text.js';
 
 /**
@@ -116,8 +117,8 @@ export function registerCollectionTreeListTool(server: McpServer): void {
     name: 'list_collection_tree',
     title: toolText('list_collection_tree.title'),
     description: toolText('list_collection_tree.description', bounds),
-    inputSchema: {
-      nodeId: z.string().min(1).max(200).describe(toolText('list_collection_tree.param.nodeId')),
+    ...collectionArgSchema({
+      nodeId: z.string().max(200).optional().describe(toolText('list_collection_tree.param.nodeId')),
       depth: z.number().int().min(1).max(FLAT_TREE_DEPTH_MAX).optional().default(FLAT_TREE_DEPTH_MAX)
         .describe(toolText('list_collection_tree.param.depth', bounds)),
       maxItems: z.number().int().min(1).max(FLAT_TREE_PAGE_MAX).optional().default(FLAT_TREE_PAGE_MAX)
@@ -128,10 +129,10 @@ export function registerCollectionTreeListTool(server: McpServer): void {
         .describe(toolText('list_collection_tree.param.includeContentCounts')),
       order: z.enum(COLLECTION_ORDERS).optional().default('stored').describe(toolText('list_collection_tree.param.order')),
       outputFormat: z.enum(['markdown', 'json']).optional().default('markdown'),
-    },
-    outputSchema: collectionTreeListSchema,
+    }, 'discipline'),
+    outputSchema: withResolvedCollection(collectionTreeListSchema),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({ idParam: 'nodeId', disciplineParam: 'discipline', requireCollection: true }, async (params) => {
       const order = params.order ?? 'stored';
       try {
         const tree = await listCollectionTree({
@@ -166,14 +167,11 @@ export function registerCollectionTreeListTool(server: McpServer): void {
         return { content: [{ type: 'text' as const, text: render(tree, notices, said, after) }], structuredContent: tree };
       } catch (err) {
         if (err instanceof NotACollectionError) {
-          return { content: [{ type: 'text' as const, text: `${oneLine(err.message)} (not_a_collection)` }], isError: true };
+          return codedErrorResult('not_a_collection', oneLine(err.message), {}, { json: params.outputFormat === 'json' });
         }
-        // The code beside the sentence: "not readable for this login" and "down
-        // right now" call for different next steps, and the text alone is prose.
-        const failed = toolError('Fehler beim Lesen des Sammlungsbaums', err);
-        return { ...failed, content: [{ type: 'text' as const, text: `${failed.content[0]!.text} (${failureCode(err)})` }] };
+        return toolError('Fehler beim Lesen des Sammlungsbaums', err, { json: params.outputFormat === 'json' });
       }
-    },
+    }),
   });
 }
 

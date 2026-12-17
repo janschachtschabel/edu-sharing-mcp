@@ -27,6 +27,9 @@
  *   4. A human-readable `title` for the plain `server.tool` registrations
  *      (that signature has no title parameter; the Apps SDK expects a title
  *      next to the machine name — TOOL_TITLES below).
+ *   5. The call counters (`server/metrics.ts`): calls by outcome, errors by
+ *      code, and the handler's duration — here and not in `registerMcpTool`,
+ *      because plain `server.tool` registrations never pass that seam.
  *
  * Applied in ONE place by wrapping the server's two tool-registration methods,
  * so the defaults land on ALL tools — both the `registerMcpTool` seam (which
@@ -42,6 +45,8 @@ import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server
 import { SCOPES } from '../auth/oauth-metadata.js';
 import { toolStatusMeta } from './tool-status.js';
 import { toolText } from '../tools/tool-text.js';
+import { count, METRIC_PREFIX, observe, toolErrorCode } from '../server/metrics.js';
+import { countedToolCall } from '../server/work-in-flight.js';
 
 /**
  * The declaration for a tool that works BOTH ways.
@@ -97,6 +102,33 @@ const TOOL_TITLES: Readonly<Record<string, () => string>> = {
   search_skill: () => toolText('search_skill.title'),
 };
 
+/**
+ * Wrap the handler so every call is counted: by outcome (`ok`, `error` =
+ * answered with `isError`, `thrown`), an error also by its code, and timed.
+ * The SDK reads `tool.handler` at call time, so replacing it here covers every
+ * registration path. A task handler (an object, not a function) is left alone —
+ * this server registers none.
+ */
+function countCalls(tool: RegisteredTool, name: string): void {
+  const inner = tool.handler as unknown;
+  if (typeof inner !== 'function') return;
+  tool.handler = (async (...args: unknown[]) => {
+    const startedAt = Date.now();
+    let outcome = 'thrown';
+    try {
+      // Counted while it runs, so a stop signal waits for it (`server/shutdown.ts`).
+      const result: unknown = await countedToolCall(async () => (inner as (...a: unknown[]) => unknown)(...args));
+      const code = toolErrorCode(result);
+      outcome = code === null ? 'ok' : 'error';
+      if (code !== null) count(`${METRIC_PREFIX}tool_errors_total`, { tool: name, code });
+      return result;
+    } finally {
+      count(`${METRIC_PREFIX}tool_calls_total`, { tool: name, outcome });
+      observe(`${METRIC_PREFIX}tool_duration_seconds`, { tool: name }, (Date.now() - startedAt) / 1000);
+    }
+  }) as RegisteredTool['handler'];
+}
+
 function applyDefaults(tool: RegisteredTool, name: unknown): RegisteredTool {
   const statusMeta = typeof name === 'string' ? toolStatusMeta(name) : {};
   // The mixed form is the default, not a rule: a curation tool declares its own
@@ -109,6 +141,7 @@ function applyDefaults(tool: RegisteredTool, name: unknown): RegisteredTool {
     ...statusMeta,
   };
   if (typeof name === 'string' && Object.hasOwn(TOOL_TITLES, name)) tool.title ??= TOOL_TITLES[name]!();
+  if (typeof name === 'string') countCalls(tool, name);
   // Defaults first, explicit per-tool annotations last so they win (readOnlyHint
   // on every tool, openWorldHint:true on get_wikipedia_summary).
   tool.annotations = {

@@ -13,7 +13,7 @@ import {
   getNodeTextContent,
   ngsearch,
 } from '../repo/repo-api.js';
-import { searchCollections } from './collection-search.js';
+import { searchCollectionsResult } from './collection-search.js';
 import { enhancedSearch, rerankNodes } from '../ranking/reranker.js';
 import type { FormattedNode } from '../nodes/formatter.js';
 import { formatNodes, resolveFacetCounts } from '../nodes/formatter.js';
@@ -25,6 +25,7 @@ import type { WikiSummary } from '../external/wikipedia-api.js';
 import { fetchWikipediaSummary } from '../external/wikipedia-api.js';
 import { nodeMatchesCriteria, nodeMatchesText } from '../nodes/node-match.js';
 import { log } from '../server/logger.js';
+import { failureFields, type MissingPart } from './failure-code.js';
 import { capText } from '../text/text-cap.js';
 import { dedupeByUrl } from '../ranking/result-dedupe.js';
 import { searchWithLicense } from './license-search.js';
@@ -222,6 +223,12 @@ export interface SearchAllEnvelope {
     registryChecked?: true;
   };
   wikipedia?:  WikiSummary;
+  /**
+   * The legs that failed and were degraded to empty. The content leg is not
+   * among them — it throws, and the whole call fails — so an entry here means
+   * the bucket beside it is empty for want of an answer, not of material.
+   */
+  missing?: MissingPart<'collections' | 'topicPages' | 'wikipedia'>[];
 }
 
 const TEXT_CONTENT_CAP = 4000;
@@ -283,6 +290,7 @@ export async function searchAll(opts: SearchAllOptions): Promise<SearchAllEnvelo
   const { criteria: filters } = buildFilterCriteria(opts);
 
   const needColl = want.has('collections') || want.has('topicPages');
+  const missing: MissingPart<'collections' | 'topicPages' | 'wikipedia'>[] = [];
   const EMPTY = { nodes: [] as EduNode[], pagination: { total: 0, from: 0, count: 0 } };
 
   // Content search, collection search, portal match, and the optional
@@ -300,10 +308,21 @@ export async function searchAll(opts: SearchAllOptions): Promise<SearchAllEnvelo
     needColl
       // Degrade like the wiki leg below: a thrown collections search (timeout,
       // DNS, reset) must not discard the content results already fetched.
-      ? searchCollections(query, (maxColl + excluded.size) * 2).catch((err) => {
+      ? searchCollectionsResult(query, (maxColl + excluded.size) * 2).then((found) => {
+          // Neither backend answered and nothing came back: an empty bucket for
+          // want of an answer. A leg that failed beside hits from the other is
+          // a thinner answer, not an absent one.
+          if (found.nodes.length === 0 && found.unreachable.length > 0 && want.has('collections')) {
+            missing.push({ part: 'collections', code: 'upstream_error' });
+          }
+          return found.nodes;
+        }, (err) => {
           log.warn('searchAll: collections search failed, continuing without', {
             error: err instanceof Error ? err.message : String(err),
           });
+          // The topic-page bucket has a leg of its own (the portal match
+          // below), so only the collections bucket is unanswered here.
+          if (want.has('collections')) missing.push({ part: 'collections', ...failureFields(err) });
           return [] as EduNode[];
         })
       : Promise.resolve([] as EduNode[]),
@@ -312,10 +331,16 @@ export async function searchAll(opts: SearchAllOptions): Promise<SearchAllEnvelo
     // absent from its hits — live-verified 2026-07-17), so the topicPages
     // bucket is fed by the root portals matched locally against the query.
     want.has('topicPages')
-      ? searchTopicPageCollections(query).catch(() => [] as EduNode[])
+      ? searchTopicPageCollections(query).catch((err) => {
+          missing.push({ part: 'topicPages', ...failureFields(err) });
+          return [] as EduNode[];
+        })
       : Promise.resolve([] as EduNode[]),
     opts.includeWikipedia
-      ? fetchWikipediaSummary(query, 'de').catch(() => null)
+      ? fetchWikipediaSummary(query, 'de').catch((err) => {
+          missing.push({ part: 'wikipedia', ...failureFields(err) });
+          return null;
+        })
       : Promise.resolve(null),
   ]);
 
@@ -342,7 +367,11 @@ export async function searchAll(opts: SearchAllOptions): Promise<SearchAllEnvelo
   const topicPagesFmt: TopicPageResult[] = want.has('topicPages')
     ? collAll.filter(n => n.topicPageUrl).slice(0, maxColl)
     : [];
-  const collectionsFmt = want.has('collections') ? collAll.filter(n => !n.topicPageUrl).slice(0, maxColl) : [];
+  // A Themenseite leaves the collections bucket only because the topicPages
+  // bucket lists it; when that bucket is not requested it is an ordinary match.
+  const collectionsFmt = want.has('collections')
+    ? collAll.filter(n => !(n.topicPageUrl && want.has('topicPages'))).slice(0, maxColl)
+    : [];
 
   // The operator's switch is read HERE rather than at each call site: three
   // callers reach `searchAll` (the tool, /api/search, the widget path), and a
@@ -417,6 +446,7 @@ export async function searchAll(opts: SearchAllOptions): Promise<SearchAllEnvelo
     },
   };
   if (wiki) envelope.wikipedia = wiki;
+  if (missing.length) envelope.missing = missing;
   return envelope;
 }
 

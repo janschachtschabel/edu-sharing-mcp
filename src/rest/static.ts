@@ -210,7 +210,7 @@ export async function sendAsset(res: StaticRes, asset: StaticAsset): Promise<voi
       error: err instanceof Error ? err.message : String(err),
     });
     res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Internal server error' }));
+    res.end(JSON.stringify({ error: 'Internal server error', code: 'internal_error' }));
   }
 }
 

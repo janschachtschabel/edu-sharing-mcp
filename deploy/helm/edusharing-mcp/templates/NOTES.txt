@@ -1,0 +1,54 @@
+edusharing-mcp {{ .Chart.AppVersion }} — chart {{ .Chart.Version }}
+
+Repository served:  {{ .Values.config.REPOSITORY_URL }}
+Profile:            {{ .Values.config.PROFILE | default "edu-sharing-default" }}
+Service:            {{ include "edusharing_common_lib.names.name" . }}:{{ .Values.service.port.api.external }} (/mcp, /api/*, /auth*, /oauth/*)
+                    {{ include "edusharing_common_lib.names.name" . }}:{{ .Values.service.port.management }} (/health, /ready, /metrics — never through the Ingress)
+
+This service runs as exactly ONE pod (replicas: 1, strategy Recreate). Do not
+scale it and do not attach an autoscaler: confirmations, b-api job owners and
+rate limits live in process memory.
+{{- if not .Values.config.existingSecret }}
+
+No config.existingSecret is set: the server reads anonymously; personal logins,
+the service account and the metrics token are all off.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is off. The access registry is lost on every restart, and
+with it every issued access block.
+{{- end }}
+{{- if and .Values.config.existingSecret (not .Values.config.PUBLIC_BASE_URL) }}
+
+config.PUBLIC_BASE_URL is empty. The OAuth sign-in needs the public origin;
+without it the address is derived from the Host header the caller sends (only
+with TRUST_PROXY on — otherwise every OAuth path answers 404).
+{{- end }}
+{{- if include "edusharing_common_lib.networkpolicy.enabled" . }}
+
+NetworkPolicy is ON (Common Lib): the API admits the apps
+{{ .Values.networkPolicy.clients | toJson }} of this namespace{{ if .Values.ingress.enabled }} and the ingress controller{{ end }},
+the management port Prometheus. A b-api in another namespace needs
+networkPolicy.extraIngress (chart README).
+{{- else }}
+
+NetworkPolicy is OFF (the default): nothing restricts who reaches the pod's two
+ports inside the cluster. Switch it on with global.cluster.networkPolicy.enabled.
+{{- end }}
+{{- if regexMatch "^(?i:1|true|yes)$" (toString .Values.config.TRUST_PROXY) }}
+
+TRUST_PROXY is on: every rate limit is counted by the LAST X-Forwarded-For
+entry (with config.TRUSTED_PROXY_CIDRS, by the first one from the right that
+is not in those networks). Make sure the proxy in front sees real client
+addresses — behind SNAT or a gateway all users share one budget. See the chart
+README.
+{{- end }}
+
+Check it:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "edusharing_common_lib.names.name" . }} {{ .Values.service.port.management }}
+  curl localhost:{{ .Values.service.port.management }}/health     # the process
+  curl localhost:{{ .Values.service.port.management }}/ready      # 503 while the repository is unreachable: alert on it, never probe it
+{{- if .Values.persistence.enabled }}
+
+Back up the claim "{{ include "edusharing-mcp.claimName" . }}" (/data/access-registry.json).
+{{- end }}

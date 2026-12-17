@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 
-import { connectedClient, installFetchMock, makeNode, toolText } from '../fetchMock.js';
+import { connectedClient, installFetchMock, makeNode, successSchemaOf, toolText } from '../fetchMock.js';
 import { stockTest, wloTest } from '../profile-scope.js';
 import { applyProfileTexts } from '../../src/profile/profile-texts.js';
 import { PROFILE } from '../../src/profile/profile.js';
@@ -371,6 +371,48 @@ stockTest('in JSON the notice is a block of its own, so the first block stays pa
   } finally {
     mock.restore();
   }
+});
+
+stockTest('the notice is also structured: structuredContent.notices names parameter and capability', async () => {
+  // A client that reads structuredContent alone never sees the text block.
+  // The strict client also proves the advertised schema accepts the field.
+  const client = await connectedClient();
+  const mock = installSearchMock('k-structured');
+  try {
+    const result = await client.callTool({ name: 'search_all', arguments: {
+      query: 'Bruchrechnung', includeCompendium: true, includeSkillRegistry: true,
+    } });
+    const notices = (result.structuredContent as { notices?: unknown }).notices;
+    assert.deepEqual(notices, [
+      { code: 'capability_missing', param: 'includeCompendium', capability: 'collectionText' },
+      { code: 'capability_missing', param: 'includeSkillRegistry', capability: 'skills' },
+    ]);
+  } finally {
+    mock.restore();
+  }
+});
+
+stockTest('no notice, no notices field', async () => {
+  const client = await connectedClient();
+  const mock = installSearchMock('k-structured-quiet');
+  try {
+    const result = await client.callTool({ name: 'search_all', arguments: {
+      query: 'Bruchrechnung', includeCompendium: false,
+    } });
+    assert.equal('notices' in (result.structuredContent as object), false);
+  } finally {
+    mock.restore();
+  }
+});
+
+stockTest('every advertised success shape declares notices, so a strict client accepts one', async () => {
+  const client = await connectedClient();
+  const { tools } = await client.listTools();
+  const missing = tools
+    .filter(t => t.outputSchema)
+    .filter(t => !(successSchemaOf(t).properties ?? {})['notices'])
+    .map(t => t.name);
+  assert.deepEqual(missing, []);
 });
 
 stockTest('the notice reaches every tool, not only the search — a skill context on a collection listing', async () => {

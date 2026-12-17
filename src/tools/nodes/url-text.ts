@@ -81,7 +81,7 @@ export function registerUrlTextTool(server: McpServer): void {
           structuredContent: result,
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf des Webseiten-Textes', err);
+        return toolError('Fehler beim Abruf des Webseiten-Textes', err, { json: params.outputFormat === 'json' });
       }
     },
   });

@@ -21,6 +21,8 @@
  * Returns `false` for a path it does not own so the caller falls through.
  */
 
+import { logAccount } from '../server/log-privacy.js';
+import { germanRetryMessage, refuseRateLimited, refuseTooManyLogins, type RefusalResponse } from './rate-limited.js';
 import { issueAccessBlock } from '../auth/access-issue.js';
 import { exchangeTicket } from '../auth/ticket-exchange.js';
 import { revokeAllForBlock } from '../auth/access-revoke.js';
@@ -30,7 +32,6 @@ import { log } from '../server/logger.js';
 import type { DistinctValueLimiter, RateLimiter } from '../server/rate-limit.js';
 import { isJsonContentType, readBodyWithLimit } from '../server/read-body.js';
 import { parseRequestUrl } from '../server/request-url.js';
-import { sanitizeText } from '../text/text-sanitize.js';
 
 export interface AuthEndpointDeps {
   /** Client key for both limiters (already resolved through TRUST_PROXY). */
@@ -86,6 +87,11 @@ const ROUTES: Record<string, 'GET' | 'POST'> = {
   '/auth/revoke-all': 'POST',
   '/auth/ticket': 'POST',
 };
+
+/** Whether `path` is one of the access-block endpoints above (answered only while access blocks are set up). */
+export function isAuthEndpointPath(path: string): boolean {
+  return Object.hasOwn(ROUTES, path);
+}
 
 function send(res: AuthRes, status: number, body: unknown): true {
   res.writeHead(status, JSON_HEADERS);
@@ -168,9 +174,7 @@ async function route(
   }
 
   if (deps.rateLimiter.check(deps.ip, Date.now())) {
-    res.writeHead(429, { ...JSON_HEADERS, 'Retry-After': '60' });
-    res.end(JSON.stringify({ error: 'Zu viele Anfragen. Bitte in einer Minute erneut versuchen.' }));
-    return true;
+    return refuseRateLimited(res, deps.rateLimiter, deps.ip, 'auth', { shape: 'rest', message: germanRetryMessage });
   }
 
   if (parsed.pathname === '/auth/public-key') {
@@ -195,13 +199,10 @@ async function route(
   if (parsed.pathname === '/auth/ticket') {
     const ticket = await readField(req, deps.maxBodyBytes, 'ticket');
     if (!ticket) return send(res, 400, { error: 'Es wurde kein Ticket übermittelt.' });
-    const outcome = await exchangeTicket(
-      ticket,
-      // The ticket budget, falling back to the password one — see the field.
-      { ip: deps.ip, authAbuseLimiter: deps.ticketAbuseLimiter ?? deps.authAbuseLimiter, support },
-      Date.now(),
-    );
-    if (!outcome.ok) return sendFailure(res, outcome);
+    // The ticket budget, falling back to the password one — see the field.
+    const ticketLimiter = deps.ticketAbuseLimiter ?? deps.authAbuseLimiter;
+    const outcome = await exchangeTicket(ticket, { ip: deps.ip, authAbuseLimiter: ticketLimiter, support }, Date.now());
+    if (!outcome.ok) return sendLoginFailure(res, outcome, ticketLimiter, deps.ip);
     return send(res, 200, {
       ok: true,
       block: outcome.block,
@@ -221,39 +222,43 @@ async function route(
       return send(res, 400, { error: 'Dieser Zugangsblock ist ungültig oder gehört nicht zu diesem Server.' });
     }
     const revoked = await support.registry.remove(payload.jti);
-    // Sanitized because NOTHING here has verified `u`: anyone can encrypt a
-    // block against our public key, so the name is caller-chosen text on its way
-    // into the operator's log — the same boundary rule `identity.ts` applies to
-    // the authority name we asked for ourselves.
-    log.info('access block revoked', { label: sanitizeText(payload.u), revoked });
+    // Through `logAccount`, which also sanitizes a name written in the clear:
+    // NOTHING here has verified `u` — anyone can encrypt a block against our
+    // public key, so the name is caller-chosen text on its way into the log.
+    log.info('access block revoked', { label: logAccount(payload.u), revoked });
     // 200 either way: a different answer for an id we do not carry would be an
     // oracle for probing which ids exist.
     return send(res, 200, { revoked });
   }
 
   // Both remaining paths check a password, so both share the failure shape —
-  // including the ten-minute `Retry-After`, which belongs to the distinct-login
-  // limiter's window and not to the per-request one above.
+  // including a `Retry-After` from the distinct-login limiter's window, not
+  // from the per-request one above.
   const verifyDeps = { ip: deps.ip, authAbuseLimiter: deps.authAbuseLimiter, support };
   const now = Date.now();
 
   if (parsed.pathname === '/auth/revoke-all') {
     const outcome = await revokeAllForBlock(token, verifyDeps, now);
-    if (!outcome.ok) return sendFailure(res, outcome);
+    if (!outcome.ok) return sendLoginFailure(res, outcome, deps.authAbuseLimiter, deps.ip);
     return send(res, 200, { revoked: outcome.revoked });
   }
 
   const outcome = await issueAccessBlock(token, verifyDeps, now);
-  if (!outcome.ok) return sendFailure(res, outcome);
+  if (!outcome.ok) return sendLoginFailure(res, outcome, deps.authAbuseLimiter, deps.ip);
   return send(res, 200, { ok: true, label: outcome.label });
 }
 
-/** The 400/429 answer both password-checking endpoints give. */
-function sendFailure(res: AuthRes, outcome: { status: 400 | 429; error: string }): true {
-  if (outcome.status === 429) {
-    res.writeHead(429, { ...JSON_HEADERS, 'Retry-After': '600' });
-    res.end(JSON.stringify({ error: outcome.error }));
-    return true;
-  }
-  return send(res, 400, { error: outcome.error });
+/**
+ * The 400/429 answer every login-proving endpoint gives (`/auth/issue`,
+ * `/auth/revoke-all`, `/auth/ticket`, and the OAuth consent). The guard keys
+ * its bucket on the client address (`access-verify.ts`), so the wait is that
+ * bucket's.
+ */
+export function sendLoginFailure(
+  res: RefusalResponse, outcome: { status: 400 | 429; error: string }, limiter: DistinctValueLimiter, ip: string,
+): true {
+  if (outcome.status === 429) return refuseTooManyLogins(res, limiter, ip, outcome.error, 'rest');
+  res.writeHead(400, JSON_HEADERS);
+  res.end(JSON.stringify({ error: outcome.error }));
+  return true;
 }

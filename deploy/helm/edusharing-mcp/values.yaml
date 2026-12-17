@@ -1,0 +1,398 @@
+# values.yaml — edu-sharing MCP server (service id: edusharing-mcp).
+#
+# Shaped after the platform's deployment rules (IT, 2026-12-02): first `global`
+# (shared with every chart of the platform, inherited as a subchart), then the
+# service's own values. One value is required: config.REPOSITORY_URL — the
+# server has no default repository and refuses to start without one (README,
+# "Deliberately not in the chart"). Ingress, monitoring and the NetworkPolicy
+# are off.
+#
+# What this chart deliberately does NOT offer (replicas, autoscaling, a /ready
+# probe, secrets in values) is listed with the reasons in README.md.
+
+global:
+  ## @param global.annotations Pod annotations for all charts
+  annotations: {}
+  cluster:
+    cert:
+      ## @param global.cluster.cert.annotations Certificate annotations, merged into every Ingress of this chart
+      annotations: {}
+    ingress:
+      ## @param global.cluster.ingress.ingressClassName Ingress class
+      ingressClassName: nginx
+    istio:
+      ## @param global.cluster.istio.enabled Istio service mesh instead of an Ingress
+      enabled: false
+    networkPolicy:
+      ## @param global.cluster.networkPolicy.enabled Render NetworkPolicies (Common Lib)
+      enabled: false
+      ## @param global.cluster.networkPolicy.strict Empty clients list admits nobody instead of the whole namespace
+      strict: false
+      ## @param global.cluster.networkPolicy.extraIngress Additional ingress rules for all charts
+      extraIngress: []
+    storage:
+      data:
+        ## @param global.cluster.storage.data.spec Merged into the PersistentVolumeClaim spec, e.g. storageClassName
+        spec: {}
+  image:
+    ## @param global.image.pullPolicy Image pull policy of every container (Always: IT rule §1, pull on every pod start)
+    pullPolicy: Always
+    ## @param global.image.pullSecrets Image pull secrets
+    pullSecrets: []
+    ## @param global.image.registry Image registry
+    registry: docker.edu-sharing.com
+    ## @param global.image.repository Path below the registry (IT open point 11)
+    repository: community
+  metrics:
+    rules:
+      ## @param global.metrics.rules.enabled Render the PrometheusRule (only where the cluster knows monitoring.coreos.com/v1)
+      enabled: false
+    scrape:
+      ## @param global.metrics.scrape.interval Scrape interval
+      interval: 60s
+      ## @param global.metrics.scrape.timeout Scrape timeout
+      timeout: 60s
+    servicemonitor:
+      ## @param global.metrics.servicemonitor.enabled Render the ServiceMonitor (only where the cluster knows monitoring.coreos.com/v1)
+      enabled: false
+  ## @param global.security Pod security context for all charts, merged into podSecurityContext (a key set in podSecurityContext wins)
+  security: {}
+
+## @param nameOverride Name of all objects (= service id)
+nameOverride: edusharing-mcp
+
+image:
+  ## @param image.name Image name below global.image.registry/global.image.repository
+  name: edusharing-mcp
+  ## @param image.tag Image tag (empty: the chart's appVersion, = package.json version)
+  tag: ""
+
+service:
+  port:
+    api:
+      ## @param service.port.api.internal Container port of the API: /mcp, /api/*, /auth*, /oauth/*, launcher pages
+      internal: 3000
+      ## @param service.port.api.external Service port of the API
+      external: 3000
+    ## @param service.port.management Port for /health, /ready and /metrics only (INTERNAL_PORT); never on the Ingress
+    management: 9090
+
+# Off: the b-api calls the service inside the cluster (IT rules §4). When on,
+# the API port only. CONTROLLER-SPECIFIC annotations below are ingress-nginx's,
+# the translation of docs/DEPLOYMENT.md §4; the requirements are not optional:
+#   - with config.MCP_SSE "1" (direct clients such as ChatGPT) the /mcp
+#     response is an SSE stream and must NOT be buffered, with a long read
+#     timeout (3600 s); with the default "0" it is JSON (about 90 s suffice)
+#   - request bodies up to MAX_BODY_BYTES (4 MiB → 5m)
+ingress:
+  ## @param ingress.enabled Render the Ingress (not with Istio)
+  enabled: false
+  ## @param ingress.annotations Ingress annotations, merged with global.cluster.cert.annotations
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-body-size: "5m"
+  ## @param ingress.hosts Host names, e.g. mcp.example.org (at least one when ingress.enabled)
+  hosts: []
+  ## @param ingress.tls TLS configuration (networking.k8s.io/v1 IngressTLS list)
+  tls: []
+  ## @param ingress.paths Public paths
+  paths: [/]
+
+# Common Lib NetworkPolicy, ingress only: the API for the clients (and the
+# ingress controller when an Ingress is on), the management port for
+# Prometheus. A b-api in another namespace: see README ("NetworkPolicy").
+networkPolicy:
+  ## @param networkPolicy.enabled Overrides global.cluster.networkPolicy.enabled (null: the global value)
+  enabled: null
+  ## @param networkPolicy.clients Apps (app.kubernetes.io/name) of the same namespace that may call the API
+  clients: [bildungs-api]
+  ## @param networkPolicy.extraIngress Additional rules, e.g. a b-api or ingress controller in another namespace, or kubelet probe sources
+  extraIngress: []
+
+# Everything functional, as environment variables (one ConfigMap). Keys in
+# CAPITALS are variable names; every value is a STRING (quote numbers); an
+# empty string means "not set": the variable is not emitted and the default in
+# the code applies. What each one means: .env.example and docs/DEPLOYMENT.md.
+# The list is the one docker-compose.yml passes (tests/guards/helm-chart.test.ts).
+config:
+  # ── 1 — repository and profile ───────────────────────────────────────────
+  ## @param config.REPOSITORY_URL The edu-sharing repository this instance serves (…/edu-sharing). Required: the server has no default
+  REPOSITORY_URL: ""
+  ## @param config.PROFILE Metadata profile: a built-in id from profiles/ or the path to a JSON file; empty = edu-sharing-default
+  PROFILE: ""
+  ## @param config.MDS_ID Metadata set the searches address; empty = the profile's
+  MDS_ID: ""
+  ## @param config.ROOT_COLLECTION_ID Parent collection of the top-level collections; empty = the repository's level 0
+  ROOT_COLLECTION_ID: ""
+  ## @param config.DERIVE_RESOURCE_TYPE Derive a content-type filter on ccm:oeh_lrt_aggregated (empty: on for mds_oeh only)
+  DERIVE_RESOURCE_TYPE: ""
+  ## @param config.COLLECTION_TYPE Collection type for create/rename (empty: EDITORIAL for mds_oeh, else default)
+  COLLECTION_TYPE: ""
+  # ── 2 — how the instance names itself ────────────────────────────────────
+  ## @param config.MCP_SERVER_NAME Name in the MCP handshake, /health and every log line
+  MCP_SERVER_NAME: ""
+  ## @param config.REPOSITORY_NAME Name of the repository in texts and pages
+  REPOSITORY_NAME: ""
+  ## @param config.REPOSITORY_ALIASES Further names users know the repository by (comma-separated, at most 5)
+  REPOSITORY_ALIASES: ""
+  # ── 3 — writing ──────────────────────────────────────────────────────────
+  ## @param config.ALLOW_SERVICE_WRITES Allow writes with the shared service account
+  ALLOW_SERVICE_WRITES: ""
+  ## @param config.ALLOW_PREPARED_WRITES Allow prepared writes
+  ALLOW_PREPARED_WRITES: ""
+  ## @param config.INBOX_ID Inbox folder id for prepared writes
+  INBOX_ID: ""
+  ## @param config.REVIEW_RECEIVER Receiver of submit_content (a user or GROUP_…)
+  REVIEW_RECEIVER: ""
+  ## @param config.BAPI_FLOWS b-api flows a person may start through the repository's b-api proxy (namespace/id, comma-separated); empty = the four flow tools are not listed
+  BAPI_FLOWS: ""
+  # ── 4 — which tools exist ─────────────────────────────────────────────────
+  ## @param config.DISABLED_TOOLS Tools not offered at all (comma-separated names, a trailing * is a prefix)
+  DISABLED_TOOLS: ""
+  ## @param config.DISABLE_UNSAFE_TOOLS Unsafe tools off ("all", the deployment default as in docker-compose.yml: get_url_text reads a caller-chosen URL); "" switches them on
+  DISABLE_UNSAFE_TOOLS: "all"
+  ## @param config.SKILLS_COLLECTION_ID Collection that narrows the skill search
+  SKILLS_COLLECTION_ID: ""
+  ## @param config.SKILL_TOOL_MODE Which skill search is offered (empty: search_skill; one-tool: get_skill_for_task)
+  SKILL_TOOL_MODE: ""
+  ## @param config.DISABLE_SKILL_SEARCH Switch off the skill search
+  DISABLE_SKILL_SEARCH: ""
+  ## @param config.SKILL_CACHE Skill registry cache ("off" switches it off)
+  SKILL_CACHE: ""
+  ## @param config.SKILL_CACHE_REFRESH_MS Skill cache refresh interval
+  SKILL_CACHE_REFRESH_MS: ""
+  ## @param config.SKILL_CACHE_TTL_MS Skill cache lifetime
+  SKILL_CACHE_TTL_MS: ""
+  ## @param config.SEARCH_OUTPUT_MODE Search output mode ("rich" enriches search and fetch)
+  SEARCH_OUTPUT_MODE: ""
+  ## @param config.TEXT_EXTRACTION_URL Text-extraction service; pair it with REPOSITORY_URL (same environment) or leave empty
+  TEXT_EXTRACTION_URL: ""
+  # ── 5 — network ───────────────────────────────────────────────────────────
+  ## @param config.MCP_SSE Real SSE on /mcp ("1"); a proxy in front must not buffer. Off here: JSON needs no stream through the b-api's proxy. ChatGPT needs "1"
+  MCP_SSE: "0"
+  ## @param config.INTERNAL_PATHS_PUBLIC "0": /ready and /metrics only on the management port; /health stays on the API port for the readiness probe
+  INTERNAL_PATHS_PUBLIC: "0"
+  ## @param config.INTERNAL_BIND_ADDR Interface the management port binds (empty: every interface, which the pod network needs)
+  INTERNAL_BIND_ADDR: ""
+  ## @param config.TRUST_PROXY Read the last X-Forwarded-For entry (the pod sits behind a proxy; with TRUSTED_PROXY_CIDRS: the first from the right outside those networks). Read the README ("TRUST_PROXY and the client address") before going live
+  TRUST_PROXY: "1"
+  ## @param config.TRUSTED_PROXY_CIDRS Networks of the b-api's proxy (comma-separated CIDRs): their X-Forwarded-For names the caller, so its callers get their own budgets. Only the b-api's own, narrowest network — never the cluster's pod network (every address in it may set X-Forwarded-For freely). Empty: none
+  TRUSTED_PROXY_CIDRS: ""
+  ## @param config.PUBLIC_BASE_URL Public origin clients type in (https://host, no path); OAuth names it in its discovery documents
+  PUBLIC_BASE_URL: ""
+  # ── 6 — limits and timings (leave empty) ──────────────────────────────────
+  ## @param config.RATE_LIMIT_RPM Requests per minute and client on /mcp
+  RATE_LIMIT_RPM: ""
+  ## @param config.API_RATE_LIMIT_RPM Requests per minute and client on /api
+  API_RATE_LIMIT_RPM: ""
+  ## @param config.AUTH_CREDENTIAL_LIMIT Distinct logins per client within 10 minutes
+  AUTH_CREDENTIAL_LIMIT: ""
+  ## @param config.TICKET_CREDENTIAL_LIMIT Distinct tickets per client on /auth/ticket within 10 minutes
+  TICKET_CREDENTIAL_LIMIT: ""
+  ## @param config.MAX_BODY_BYTES Largest request body
+  MAX_BODY_BYTES: ""
+  ## @param config.FETCH_TIMEOUT_MS Timeout of one repository call
+  FETCH_TIMEOUT_MS: ""
+  ## @param config.TEXT_TIMEOUT_MS Timeout of a full-text read
+  TEXT_TIMEOUT_MS: ""
+  ## @param config.READY_PROBE_MS Interval of the /ready check of the repository
+  READY_PROBE_MS: ""
+  ## @param config.POOL_SIZE Fan-out pool size
+  POOL_SIZE: ""
+  ## @param config.TOPIC_POOL Topic page pool size
+  TOPIC_POOL: ""
+  ## @param config.COMPENDIUM_SECTION_MAX Longest collection-text section
+  COMPENDIUM_SECTION_MAX: ""
+  ## @param config.LOG_LEVEL Log level
+  LOG_LEVEL: ""
+  ## @param config.LOG_PERSONAL_DATA "plain" logs client addresses, account names and search terms as they are; empty keeps pseudonyms
+  LOG_PERSONAL_DATA: ""
+  # ── 7 — widgets / ChatGPT submission ──────────────────────────────────────
+  ## @param config.WIDGET_DOMAIN Widget domain for the Apps SDK
+  WIDGET_DOMAIN: ""
+  ## @param config.WIDGET_MIME Widget MIME type
+  WIDGET_MIME: ""
+  ## @param config.WIDGET_IMAGE_DOMAINS Image domains the widgets may load
+  WIDGET_IMAGE_DOMAINS: ""
+  # ── credentials ───────────────────────────────────────────────────────────
+  # Name of an EXISTING Secret in the release namespace — the chart never
+  # creates one from values. Its keys are the variable names; every key is
+  # optional, a missing one leaves that feature off:
+  #   SERVICE_USER, SERVICE_PASSWORD     shared service account
+  #   AUTH_PRIVATE_KEY                   personal logins (PKCS#8 PEM)
+  #   AUTH_PRIVATE_KEY_PREVIOUS          only during a key rotation
+  #   METRICS_TOKEN                      Bearer token for /metrics (16+ characters)
+  ## @param config.existingSecret Secret with the credentials above (empty: anonymous reading only)
+  existingSecret: ""
+  # ── metrics and alert rules (switched on under global.metrics) ────────────
+  metrics:
+    servicemonitor:
+      ## @param config.metrics.servicemonitor.labels Extra labels, e.g. the one your Prometheus selects monitors by
+      labels: {}
+      bearerToken:
+        ## @param config.metrics.servicemonitor.bearerToken.enabled Scrape with METRICS_TOKEN from config.existingSecret (only when that key is set)
+        enabled: false
+        ## @param config.metrics.servicemonitor.bearerToken.secretKey Key of the token in config.existingSecret
+        secretKey: METRICS_TOKEN
+    prometheusRule:
+      ## @param config.metrics.prometheusRule.labels Extra labels, e.g. the one your Prometheus selects rules by
+      labels: {}
+    # One entry per alert: enabled, for (empty: fires at once), labels and, where
+    # it has one, threshold. Every threshold is a PROPOSAL without operating
+    # history behind it.
+    rules:
+      down:
+        ## @param config.metrics.rules.down.enabled EduSharingMcpDown: the one instance is not scraped
+        enabled: true
+        ## @param config.metrics.rules.down.for Duration until the alert fires
+        for: 3m
+        ## @param config.metrics.rules.down.labels Labels of the alert
+        labels: {severity: critical}
+      recentlyStarted:
+        ## @param config.metrics.rules.recentlyStarted.enabled EduSharingMcpRecentlyStarted: the process is younger than threshold seconds
+        enabled: true
+        ## @param config.metrics.rules.recentlyStarted.for Duration until the alert fires (empty: at once)
+        for: ""
+        ## @param config.metrics.rules.recentlyStarted.labels Labels of the alert
+        labels: {severity: info}
+        ## @param config.metrics.rules.recentlyStarted.threshold Seconds since start
+        threshold: 600
+      repositoryFailing:
+        ## @param config.metrics.rules.repositoryFailing.enabled EduSharingMcpRepositoryFailing: share of repository calls ending 5xx or unanswered
+        enabled: true
+        ## @param config.metrics.rules.repositoryFailing.for Duration until the alert fires
+        for: 5m
+        ## @param config.metrics.rules.repositoryFailing.labels Labels of the alert
+        labels: {severity: critical}
+        ## @param config.metrics.rules.repositoryFailing.threshold Share (0–1)
+        threshold: 0.2
+      toolErrors:
+        ## @param config.metrics.rules.toolErrors.enabled EduSharingMcpToolErrors: share of tool calls ending in an error
+        enabled: true
+        ## @param config.metrics.rules.toolErrors.for Duration until the alert fires
+        for: 10m
+        ## @param config.metrics.rules.toolErrors.labels Labels of the alert
+        labels: {severity: warning}
+        ## @param config.metrics.rules.toolErrors.threshold Share (0–1)
+        threshold: 0.25
+      toolThrows:
+        ## @param config.metrics.rules.toolThrows.enabled EduSharingMcpToolThrows: a tool handler threw
+        enabled: true
+        ## @param config.metrics.rules.toolThrows.for Duration until the alert fires (empty: at once)
+        for: ""
+        ## @param config.metrics.rules.toolThrows.labels Labels of the alert
+        labels: {severity: warning}
+      serverErrors:
+        ## @param config.metrics.rules.serverErrors.enabled EduSharingMcpServerErrors: 5xx of the server's own making
+        enabled: true
+        ## @param config.metrics.rules.serverErrors.for Duration until the alert fires
+        for: 10m
+        ## @param config.metrics.rules.serverErrors.labels Labels of the alert
+        labels: {severity: warning}
+      slowRequests:
+        ## @param config.metrics.rules.slowRequests.enabled EduSharingMcpSlowRequests: p95 of /mcp over 10 min
+        enabled: true
+        ## @param config.metrics.rules.slowRequests.for Duration until the alert fires
+        for: 10m
+        ## @param config.metrics.rules.slowRequests.labels Labels of the alert
+        labels: {severity: warning}
+        ## @param config.metrics.rules.slowRequests.threshold Seconds
+        threshold: 20
+      slowTool:
+        ## @param config.metrics.rules.slowTool.enabled EduSharingMcpSlowTool: p95 of one tool over 10 min
+        enabled: true
+        ## @param config.metrics.rules.slowTool.for Duration until the alert fires
+        for: 10m
+        ## @param config.metrics.rules.slowTool.labels Labels of the alert
+        labels: {severity: info}
+        ## @param config.metrics.rules.slowTool.threshold Seconds
+        threshold: 20
+      memoryNearLimit:
+        ## @param config.metrics.rules.memoryNearLimit.enabled EduSharingMcpMemoryNearLimit: resident memory close to the limit
+        enabled: true
+        ## @param config.metrics.rules.memoryNearLimit.for Duration until the alert fires
+        for: 5m
+        ## @param config.metrics.rules.memoryNearLimit.labels Labels of the alert
+        labels: {severity: warning}
+        # 85 % of the 512Mi limit (536870912 × 0.85, rounded down) — keep in step
+        # with resources.limits.memory. A quoted string: a bare number of this
+        # size can render in scientific notation.
+        ## @param config.metrics.rules.memoryNearLimit.threshold Bytes
+        threshold: "456340275"
+      eventLoopLag:
+        ## @param config.metrics.rules.eventLoopLag.enabled EduSharingMcpEventLoopLag: the event loop is delayed
+        enabled: true
+        ## @param config.metrics.rules.eventLoopLag.for Duration until the alert fires
+        for: 5m
+        ## @param config.metrics.rules.eventLoopLag.labels Labels of the alert
+        labels: {severity: warning}
+        ## @param config.metrics.rules.eventLoopLag.threshold Seconds
+        threshold: 0.1
+
+# The access registry (AUTH_REGISTRY_PATH) — the one file on disk, kilobytes.
+# It is an allow-list: losing it invalidates every issued access block. Back the
+# volume up. ReadWriteOnce is part of the one-instance
+# rule, not a storage preference; the storage class comes from
+# global.cluster.storage.data.spec.
+persistence:
+  ## @param persistence.enabled PersistentVolumeClaim for /data (false: emptyDir — every access block is invalid after a restart)
+  enabled: true
+  ## @param persistence.size Size of the claim
+  size: 100Mi
+  ## @param persistence.existingClaim Use this claim instead of creating one
+  existingClaim: ""
+  ## @param persistence.keep Keep the claim on helm uninstall
+  keep: true
+
+# Measured on release/v1.7.0, 2026-11-13: 72 MB idle, 172 MB under a search
+# burst, 0.3 core during the burst (the time goes to the repository). The
+# batch-upload store and full-text plans that pushed release to 768 MB do not
+# exist here; 512 MB is the limit docker-compose.yml sets.
+## @param resources Measured requests and limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Both probes ask /health of the process itself, never the repository.
+## @param livenessProbe Timing of the liveness probe (management port)
+livenessProbe: {periodSeconds: 30, timeoutSeconds: 3, failureThreshold: 3}
+## @param readinessProbe Timing of the readiness probe (API port)
+readinessProbe: {periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+
+# Must exceed SHUTDOWN_GRACE_MS (70 s, src/server/shutdown.ts) — the server
+# lets a running write finish before it exits — and the compose file's 75 s.
+## @param terminationGracePeriod Seconds for a clean shutdown
+terminationGracePeriod: 90
+
+# uid/gid of the image's `node` user (Dockerfile: USER node = 1000).
+## @param podSecurityContext Pod security context, merged with global.security; its keys win over global.security (uid 1000 is the image's user)
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  # Makes the claim writable for uid 1000.
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+## @param securityContext Container security context
+securityContext:
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+## @param podAnnotations Pod annotations, merged with global.annotations
+podAnnotations: {}
+## @param nodeAffinity Node affinity
+nodeAffinity: {}
+## @param tolerations Tolerations
+tolerations: []

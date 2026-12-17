@@ -247,9 +247,10 @@ function installCompendiumMock(text: string) {
     const id = m ? decodeURIComponent(m[1]) : '';
     const kind = m ? m[2] : '';
     if (kind === 'metadata') {
-      return { json: { node: makeNode(id, `Titel ${id}`, {
+      // A collection: the text exists only there, and only a collection is asked for it.
+      return { json: { node: { ...makeNode(id, `Titel ${id}`, {
         'ccm:oeh_collection_compendium_text': [text],
-      }) } };
+      }), type: 'ccm:map', isDirectory: true } } };
     }
     return { status: 404, json: {} };
   });

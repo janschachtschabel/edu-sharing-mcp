@@ -228,7 +228,7 @@ export async function handleWikipedia(params: URLSearchParams): Promise<RestResu
   const sections = clampInt(params.get('sections'), 1, 3, 1) as 1 | 2 | 3;
 
   const summary = await fetchWikipediaSummary(q.value, lang.value, sections);
-  if (!summary) return { status: 404, json: { error: 'No Wikipedia article found' } };
+  if (!summary) return { status: 404, json: { error: 'No Wikipedia article found', code: 'not_found' } };
   return { status: 200, json: summary };
 }
 
@@ -315,8 +315,8 @@ export async function handleCollection(params: URLSearchParams): Promise<RestRes
     // server failing. Anything else — a repository error, a timeout — stays
     // an error and reaches the router's 500.
     const status = listingFailureStatus(err);
-    if (status === 404) return { status: 404, json: { error: 'Collection not found' } };
-    if (status === 401 || status === 403) return { status: 403, json: { error: 'Collection not readable' } };
+    if (status === 404) return { status: 404, json: { error: 'Collection not found', code: 'not_found' } };
+    if (status === 401 || status === 403) return { status: 403, json: { error: 'Collection not readable', code: 'forbidden' } };
     throw err;
   }
 
@@ -344,7 +344,7 @@ export async function handleSkillsList(): Promise<RestResult> {
 /** Raw Markdown of one skill by id (from `/api/skills/<id>`). */
 export async function handleSkillRaw(id: string): Promise<RestResult> {
   const md = await loadSkillMarkdown(id);
-  if (md == null) return { status: 404, json: { error: 'Skill not found' } };
+  if (md == null) return { status: 404, json: { error: 'Skill not found', code: 'not_found' } };
   return { status: 200, raw: md, contentType: 'text/markdown; charset=utf-8' };
 }
 

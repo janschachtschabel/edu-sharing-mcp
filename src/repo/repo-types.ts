@@ -27,6 +27,12 @@ export interface EduNode {
   /** The node's aspects, e.g. `ccm:collection` on a collection. Returned under every property filter. */
   aspects?: string[];
   /**
+   * What the CALLER may do with the node (`Read`, `Write`, `Delete`, …), as the
+   * repository answers a node read. Only a node READ carries it reliably; a
+   * missing list decides nothing.
+   */
+  access?: string[];
+  /**
    * For a REFERENCE node (one created by filing material into a collection):
    * the id of the original it points at. Absent on originals. Collection
    * listings hand out reference ids, and several endpoints — the usage lookup
@@ -57,7 +63,7 @@ export interface EduNode {
   /** Present on collection hits from the collections SEARCH query (with child
    *  counts); a metadata read sends no `collection` object at all (measured
    *  2026-08-22) — so a count is trusted when present and never inferred. */
-  collection?: { description?: string; title?: string; childCollectionsCount?: number; childReferencesCount?: number };
+  collection?: { description?: string; title?: string; scope?: string; childCollectionsCount?: number; childReferencesCount?: number };
 }
 
 export interface SearchResponse {

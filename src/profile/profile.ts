@@ -133,10 +133,20 @@ const qualityAspectSchema = z.strictObject({
   write: z.boolean(),
 });
 
-/** A property holding running text on a collection, and whether it may be written. */
+/**
+ * Where a collection's running text lives, and whether it may be written.
+ * `content`: a CONTENT property (read and written through the repository's
+ * property-content endpoint, absent from the metadata and the search index).
+ * `property`: an ordinary property of the record — the store of instances
+ * without that endpoint, and the fallback while texts have not moved. At least
+ * one of the two is required.
+ */
 const collectionTextSchema = z.strictObject({
-  property: propertyName,
+  content: propertyName.optional(),
+  property: propertyName.optional(),
   write: z.boolean(),
+}).refine(t => t.content !== undefined || t.property !== undefined, {
+  message: 'content oder property muss angegeben sein',
 });
 
 /**
@@ -611,9 +621,36 @@ export function writableVocabularies(profile: Profile = PROFILE): Array<{ proper
 }
 
 
-/** The collection running-text field (WLO: compendium), or `undefined` where the instance has none. */
+/**
+ * The ordinary property that holds a collection's running text (WLO:
+ * `ccm:oeh_collection_compendium_text`), or `undefined` where the profile names
+ * none. It is the only store an instance without the content endpoint has.
+ */
 export function collectionTextProperty(profile: Profile = PROFILE): string | undefined {
   return profile.collections.text?.property;
+}
+
+/** The content property that holds a collection's running text, or `undefined` where the profile names none. */
+export function collectionTextContent(profile: Profile = PROFILE): string | undefined {
+  return profile.collections.text?.content;
+}
+
+/**
+ * The aspect a record carries once something has been written to its content
+ * properties. The only free hint that a collection MAY have a text in the
+ * content store: the text itself is neither in the metadata nor in the search
+ * index, and the aspect stays after a text is removed, so it proves nothing.
+ */
+export const CONTENT_STORE_ASPECT = 'ccm:ai_data';
+
+/** Whether the profile names a collection running text in any store. */
+export function collectionTextConfigured(profile: Profile = PROFILE): boolean {
+  return profile.collections.text !== undefined;
+}
+
+/** Whether the profile names a collection running text in any store AND lets it be written. */
+export function collectionTextWritable(profile: Profile = PROFILE): boolean {
+  return profile.collections.text?.write === true;
 }
 
 /**
@@ -628,10 +665,16 @@ export function collectionTextOf(
   return property ? props?.[property]?.[0] : undefined;
 }
 
-/** The collection running-text field where the profile lets it be written. */
+/** The ordinary collection running-text property, where the profile lets it be written. */
 export function collectionTextWriteProperty(profile: Profile = PROFILE): string | undefined {
   const text = profile.collections.text;
   return text?.write ? text.property : undefined;
+}
+
+/** The collection running-text content property, where the profile lets it be written. */
+export function collectionTextContentWriteProperty(profile: Profile = PROFILE): string | undefined {
+  const text = profile.collections.text;
+  return text?.write ? text.content : undefined;
 }
 
 /** How skills and registries are marked, or `undefined` where the instance has none. */

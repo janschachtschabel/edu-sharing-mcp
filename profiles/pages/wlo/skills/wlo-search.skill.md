@@ -38,7 +38,7 @@ evaluate that JSON. Never reply with only filter suggestions and no query.
 ## Base URL
 
 `{BASE}` is **the origin you loaded this skill from** — the same host that served
-this instruction (e.g. `/api/skills/wlo-search`). Reuse that exact origin for
+this instruction (e.g. `/api/skills/repo-search`). Reuse that exact origin for
 every `/api/…` call below; do not substitute or invent a different host.
 
 ## How to call
@@ -63,13 +63,16 @@ Send `Accept: application/json`. The only required input is the search term.
 | `discipline`              | Subject label, e.g. `Biologie` (fuzzy-matched)       | —       |
 | `educationalContext`      | Level, e.g. `Sekundarstufe II`                       | —       |
 | `learningResourceType`    | Material type, e.g. `Video`, `Arbeitsblatt`          | —       |
+| `userRole`                | Target audience, e.g. `Lehrer/in`                    | —       |
+| `publisher`               | Publisher label                                      | —       |
+| `license`                 | Licence, e.g. `CC BY-SA`, or `OER` for freely reusable | —     |
 | `maxContent`              | Individual resources to return (1–25)                | 8       |
 | `maxCollections`          | Collections to return (1–25)                         | 5       |
 | `includeCompendium=true`  | Add editorial compendium texts to collections        | off     |
 | `includeWikipedia=true`   | Add a short Wikipedia summary alongside WLO results  | off     |
 
-Unknown filter labels are **not** an error — the API resolves what it can and ignores
-the rest. Query values must be URL-encoded.
+Unknown filter labels are **not** an error — the API resolves what it can, ignores
+the rest and lists the labels it could not map in `unresolvedFilters` in the response. Query values must be URL-encoded.
 
 ### Example
 

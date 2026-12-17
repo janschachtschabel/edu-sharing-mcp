@@ -1,0 +1,21 @@
+# One Service, type ClusterIP (IT rules §4): the b-api calls the API inside the
+# cluster. The management port carries /health, /ready and /metrics only; the
+# Ingress never points at it — there /metrics answers without a token unless
+# METRICS_TOKEN is set.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "edusharing_common_lib.names.name" . }}
+  labels: {{ include "edusharing_common_lib.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{ include "edusharing_common_lib.labels.app" . | nindent 4 }}
+  ports:
+    - name: http-api
+      port: {{ .Values.service.port.api.external }}
+      targetPort: api
+      protocol: TCP
+    - name: http-management
+      port: {{ .Values.service.port.management }}
+      targetPort: management
+      protocol: TCP

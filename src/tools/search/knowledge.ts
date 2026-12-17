@@ -8,7 +8,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { collectionTextOf } from '../../profile/profile.js';
+import { readCollectionText } from '../../services/compendium.js';
 
 import { buildRenderUrl, getNodeTextContent, readNodeMetadata } from '../../repo/repo-api.js';
 import { formatNode } from '../../nodes/formatter.js';
@@ -20,7 +20,8 @@ import {
   searchKnowledgeSchema, searchKnowledgeRichSchema,
   fetchDocumentSchema, fetchDocumentRichSchema,
 } from '../../apps/outputSchemas.js';
-import { nodeLookupMiss, toolError } from '../shared.js';
+import { codedErrorResult, nodeLookupMiss, toolError } from '../shared.js';
+import { statusFailureCode } from '../../services/failure-code.js';
 import { toolText } from '../tool-text.js';
 
 /**
@@ -141,17 +142,21 @@ export function registerKnowledgeTools(server: McpServer, opts: KnowledgeToolOpt
         // refused record as absent teaches the model the source does not exist.
         const { node, status } = await readNodeMetadata(params.id);
         if (!node) {
-          return { content: [{ type: 'text' as const, text: nodeLookupMiss(params.id, status) }], isError: true };
+          return codedErrorResult(statusFailureCode(status), nodeLookupMiss(params.id, status), { nodeId: params.id });
         }
         const f = formatNode(node);
         // Prefer the curated compendium text, then the stored full text, then
         // the description — whichever is the richest available document body.
-        // Off the RAW property: `formatNode` carries only the `hasCompendium`
-        // signal since 2026-08-20, and reading the field from it silently
-        // demoted every collection fetch to its description (found red-first
-        // here — the same rule `getCompendiumTexts` and the detail preview
-        // already follow).
-        let text = collectionTextOf(node.properties) ?? '';
+        // Through the one reader: `formatNode` carries only the
+        // `hasCompendium` signal, and reading the field from it silently
+        // demoted every collection fetch to its description. A collection whose
+        // text could not be read falls through to the description like one
+        // without a text; the document is a citation, not a verdict on the text.
+        let text = '';
+        if (f.nodeType === 'collection') {
+          const read = await readCollectionText(f.originalId ?? params.id, node.properties);
+          text = (read.ok ? read.text : null) ?? '';
+        }
         if (!text) text = (await getNodeTextContent(params.id)) ?? '';
         if (!text) text = f.description ?? '';
         text = capText(text, FETCH_TEXT_CAP).text;

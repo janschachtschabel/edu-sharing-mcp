@@ -13,6 +13,7 @@ import { readJson } from './read-json.js';
 import type { SearchResponse, EduNode } from './repo-types.js';
 import { log } from '../server/logger.js';
 import { nodeTitle } from '../nodes/node-match.js';
+import { upstreamErrorMessage } from './upstream-error.js';
 
 /**
  * Build the topic-pages URL for a collection that has ccm:page_config_ref.
@@ -65,17 +66,25 @@ export async function getCollectionContents(
   maxItems = 30,
   skipCount = 0,
   props: string[] | undefined = DISPLAY_PROPS,
+  opts: {
+    /** In the STORED order (see `ORDER_POSITION_PROPERTY`) instead of the order of creation. */
+    stored?: boolean;
+  } = {},
 ): Promise<SearchResponse> {
   const params = new URLSearchParams({
     maxItems: String(maxItems),
     skipCount: String(skipCount),
   });
   if (filter !== 'both') params.set('filter', filter);
+  if (opts.stored) {
+    params.set('sortProperties', ORDER_POSITION_PROPERTY);
+    params.set('sortAscending', 'true');
+  }
   appendPropertyFilter(params, props);
 
   const url = `${BASE_URL}/node/v1/nodes/-home-/${encodeURIComponent(nodeId)}/children?${params}`;
   const res = await repoFetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`getCollectionContents failed: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(upstreamErrorMessage('getCollectionContents', res));
 
   // Throws rather than degrading, unlike getChildCollections below: this is the
   // PRIMARY read of a browse call, and a silently empty page is indistinguishable
@@ -108,6 +117,25 @@ export interface ChildCollectionsResult {
   refused?: boolean;
   /** The HTTP status of a listing that did not answer (0: the body was no JSON). Absent when it answered. */
   status?: number;
+  /**
+   * The failure as an upstream error message (`upstreamErrorMessage` format,
+   * including a `Retry-After`), for a caller that must THROW rather than
+   * degrade, so its code and wait reach the answer. Set beside `reachable: false`.
+   */
+  detail?: string;
+}
+
+/** A collection listing the repository answered with a non-OK status. */
+function unansweredListing(label: string, res: Response): ChildCollectionsResult {
+  return {
+    nodes: [], reachable: false, status: res.status, detail: upstreamErrorMessage(label, res),
+    ...(isRefusalStatus(res.status) ? { refused: true } : {}),
+  };
+}
+
+/** A collection listing whose body was no JSON: answered, but nothing learned. */
+function unreadableListing(label: string): ChildCollectionsResult {
+  return { nodes: [], reachable: false, status: 0, detail: `${label} failed: 0 unreadable body` };
 }
 
 /**
@@ -179,15 +207,13 @@ export async function getChildCollectionsResult(
   // this is a secondary/navigational read whose absence must not fail the call.
   if (!res.ok) {
     logUpstreamMiss('getChildCollections', res);
-    return isRefusalStatus(res.status)
-      ? { nodes: [], reachable: false, refused: true, status: res.status }
-      : { nodes: [], reachable: false, status: res.status };
+    return unansweredListing('getChildCollections', res);
   }
 
   const data = await readJson<{ nodes?: EduNode[] }>(res, 'getChildCollections');
   // A body that is not JSON is the same class of failure as a non-OK status:
   // we did not learn what is in this collection.
-  return data ? { nodes: data.nodes ?? [], reachable: true } : { nodes: [], reachable: false, status: 0 };
+  return data ? { nodes: data.nodes ?? [], reachable: true } : unreadableListing('getChildCollections');
 }
 
 /**
@@ -247,7 +273,7 @@ async function getLevel0Collections(
       : null;
     if (!data) {
       if (!res.ok) logUpstreamMiss('getLevel0Collections', res);
-      if (page === 0) return { nodes: [], reachable: false };
+      if (page === 0) return res.ok ? unreadableListing('getLevel0Collections') : unansweredListing('getLevel0Collections', res);
       log.warn('level-0 collection listing is partial', { read: seen.size, skipCount });
       break;
     }
@@ -320,6 +346,28 @@ export async function readNodeMetadata(
   if (!res.ok) { logUpstreamMiss('getNodeMetadata', res); return { node: null, status: res.status }; }
   const data = await readJson<{ node?: EduNode }>(res, 'getNodeMetadata');
   return { node: data?.node ?? null, status: data ? res.status : 0 };
+}
+
+/**
+ * How many usages the repository records for a node: a reference into a
+ * collection, a course, an app. `GET /usage/v1/usages/node/{id}` answers
+ * `{usages: [...]}` (measured on staging 2026-11-20: `[]` for a fresh record,
+ * one entry after filing it into a collection). `null` when the answer is
+ * missing or not that shape — "no usages" is decided by reading, never by a
+ * failed read.
+ */
+export async function readNodeUsageCount(nodeId: string): Promise<number | null> {
+  try {
+    const res = await repoFetch(`${BASE_URL}/usage/v1/usages/node/${encodeURIComponent(nodeId)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) { logUpstreamMiss('readNodeUsageCount', res); return null; }
+    const data = await readJson<{ usages?: unknown }>(res, 'readNodeUsageCount');
+    return Array.isArray(data?.usages) ? data.usages.length : null;
+  } catch (err) {
+    log.warn('usages not readable', { nodeId, error: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
 }
 
 /**

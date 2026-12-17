@@ -26,13 +26,20 @@ export const curationFieldsTexts = {
   'curation.field.licenseVersion':
     'Lizenzversion, z. B. "4.0". Bei CC-BY-Lizenzen sonst automatisch 4.0.',
   'curation.field.contentType':
-    'Inhaltstyp als Label, z. B. {examples}.',
+    'Inhaltstyp als Label, z. B. {examples}. Ein Label oder eine Liste; ERSETZT die bisherigen Werte des Feldes (die bleibenden mitnennen).',
   'curation.field.educationalContext':
-    'Bildungsstufe als Label, z. B. "Grundschule".',
+    'Bildungsstufe als Label, z. B. "Grundschule". Ein Label oder eine Liste; ERSETZT die bisherigen Werte des Feldes (die bleibenden mitnennen).',
   'curation.field.discipline':
-    'Fach als Label, z. B. "Mathematik".',
+    'Fach als Label, z. B. "Mathematik". Ein Label oder eine Liste; ERSETZT die bisherigen Werte des Feldes (die bleibenden mitnennen).',
   'curation.field.userRole':
-    'Zielgruppe als Label, z. B. "Lehrer" oder "Lernende".',
+    'Zielgruppe als Label, z. B. "Lehrer" oder "Lernende". Ein Label oder eine Liste; ERSETZT die bisherigen Werte des Feldes (die bleibenden mitnennen).',
+  'curation.field.addDiscipline':
+    'Fach als Label oder Liste — FÜGT hinzu, die bisherigen Werte bleiben (ersetzen: discipline; nicht beides zusammen).',
+  'curation.field.addEducationalContext':
+    'Bildungsstufe als Label oder Liste — FÜGT hinzu, die bisherigen Werte bleiben (ersetzen: educationalContext; nicht beides zusammen).',
+  'curation.field.addUserRole':
+    'Zielgruppe als Label oder Liste — FÜGT hinzu, die bisherigen Werte bleiben (ersetzen: userRole; nicht beides zusammen). '
+    + 'In update_contents wird die Zielgruppe nicht geschrieben, sondern als Vorschlag hinterlegt.',
   'curation.field.qualityCorrectness':
     'Prüfergebnis Sachrichtigkeit ({property}) aus einer MASCHINELLEN Prüfung.{verdict}',
   'curation.field.qualityCopyrightLaw':

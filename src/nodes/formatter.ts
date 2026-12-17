@@ -5,7 +5,7 @@
 import type { EduNode } from '../repo/repo-api.js';
 import { buildTopicPageUrl } from '../repo/repo-api.js';
 import { labelFromUri, type VocabKey } from '../vocabs/vocabs.js';
-import { collectionTextOf, dimension, facetDimensions, skillMarker, vocabTable, type Dimension } from '../profile/profile.js';
+import { CONTENT_STORE_ASPECT, collectionTextContent, collectionTextOf, dimension, facetDimensions, skillMarker, vocabTable, type Dimension } from '../profile/profile.js';
 import { nodeTitle } from './node-match.js';
 
 export interface FormattedNode {
@@ -100,6 +100,13 @@ export interface FormattedNode {
   compendiumText?: string;
   /** The record HAS a compendium — the signal that the tool call is worth it. */
   hasCompendium?: true;
+  /**
+   * The collection carries the content-store aspect but no ordinary-property
+   * text: a text MAY be in the content store, which neither the search index
+   * nor the metadata shows. Never set together with `hasCompendium`, and the
+   * aspect survives a removal, so it is a pointer worth one call, not a fact.
+   */
+  compendiumPossible?: true;
   /**
    * The skill registry this COLLECTION declares — which skills are approved for
    * it (`services/skill-registry.ts`). Present only when the collection carries
@@ -289,6 +296,8 @@ export function formatNode(node: EduNode): FormattedNode {
     // staging: 65 250 chars) and used to ship inline with every search hit.
     // Spread like `originalId`, so an absent compendium leaves no key at all.
     ...(collectionTextOf(p) ? { hasCompendium: true as const } : {}),
+    ...(!collectionTextOf(p) && collectionTextContent() && node.aspects?.includes(CONTENT_STORE_ASPECT)
+      ? { compendiumPossible: true as const } : {}),
     // Only the remarkable case travels: an AUTHENTICATED search returns records
     // anonymous callers cannot read (measured 2026-08-22 — "SUPRA Licht
     // Schatten": 0 anonymous, 13 authenticated), and for those every anonymous
@@ -420,6 +429,22 @@ export function oneLine(value: string): string {
  * second (a `<…>` target may contain parentheses), and `<`/`>` inside the URL
  * are percent-encoded so they cannot close it.
  */
+/**
+ * A repository-supplied title for the END of a line that also carries an id.
+ *
+ * Titles are data, and ahead of the id a title could spell out an id of its own:
+ * a collection called `Mechanik (nodeId: …)` reads as the real line. So a line
+ * that names a record puts what the SERVER knows first — id, counts, path — and
+ * the title last, in quotes whose marks the title cannot contain (they are
+ * replaced; data fields keep the title as it is).
+ */
+export function quotedTitle(title: string | undefined, fallback = '(ohne Titel)'): string {
+  // Zero-width characters are no title: `„“` would look like quotes around nothing.
+  const t = (title ?? '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim();
+  // Every mark a reader takes for a double quote, in any script.
+  return t ? `„${t.replace(/[„“”‟"«»＂❝❞〝〞]/g, '\'')}“` : fallback;
+}
+
 /**
  * The `nodeId:` line, saying when the id names a REFERENCE rather than a record.
  *
@@ -759,6 +784,7 @@ export function renderToText(
     if (n.topicPageUrl)                parts.push(`Themenseite: ${n.topicPageUrl}`);
     if (n.compendiumText)              parts.push(`Kompendium: ${n.compendiumText.slice(0, 500)}${n.compendiumText.length > 500 ? '…' : ''}`);
     else if (n.hasCompendium)          parts.push('Kompendium: vorhanden — Inhaltsverzeichnis und gezielte Absätze über get_collection_text (optional mit query).');
+    else if (n.compendiumPossible)     parts.push('Sammlungstext: möglicherweise vorhanden — get_collection_text.');
     if (n.textContent)                 parts.push(`Volltext (Auszug): ${n.textContent.slice(0, 500)}${n.textContent.length > 500 ? '…' : ''}`);
     parts.push(...registryLines(n));
     parts.push(`Typ: ${n.nodeType === 'collection' ? 'Sammlung' : 'Inhalt'}`);

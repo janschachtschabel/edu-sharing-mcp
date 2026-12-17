@@ -1,10 +1,10 @@
 /**
- * tests/live/guard.ts – the one gate every live test passes through.
+ * tests/live/guard.ts – the one gate every writing live test passes through.
  *
  * Extracted when the second live file was added: the guard decides which
  * repository a WRITING test may touch, and a second copy is the kind that gets
- * relaxed in one place and not the other. "Testing target is staging, never
- * production" is an operator rule, so the check that enforces it belongs in one
+ * relaxed in one place and not the other. "Testing targets are test instances,
+ * never production" is an operator rule, so the check that enforces it belongs in one
  * file that both tests import rather than in each of them.
  */
 
@@ -14,23 +14,40 @@ import { REPOSITORY_URL } from '../../src/repo/repo-config.js';
 import { resolveServiceCredential } from '../../src/auth/credential.js';
 
 /**
- * The one host these files will talk to. Hard-coded, not configurable: a
- * contract test that can be pointed at production by one env line is how the
- * operator rule breaks.
+ * The repositories these files will write to, as `host[:port]`. Hard-coded,
+ * not configurable: a contract test that can be pointed at production by one
+ * env line is how the operator rule breaks. Each entry is a test instance —
+ * the WirLernenOnline staging repository and the local development backend.
  */
-export const STAGING_HOST = 'repository.staging.openeduhub.net';
+export const LIVE_HOSTS: readonly string[] = [
+  'repository.staging.openeduhub.net',
+  'repository.127.0.0.1.nip.io:8100',
+];
 
 /** Names every throwaway after the run, so a leftover is identifiable. */
 export const runStamp = new Date().toISOString();
 
-/** Refuse to run against the wrong repository, or without a credential. */
+/**
+ * Whether a repository URL is one of `LIVE_HOSTS`. Compares the whole
+ * `host[:port]`, so a named host on another port is a different instance and
+ * is refused; an unparsable URL is refused too.
+ */
+export function isAllowedLiveTarget(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).host;
+  } catch {
+    return false;
+  }
+  return LIVE_HOSTS.includes(host);
+}
+
+/** Refuse to run against a repository not listed, or without a credential. */
 export function requireLiveTarget(): void {
-  const host = new URL(REPOSITORY_URL).hostname;
-  assert.equal(
-    host,
-    STAGING_HOST,
-    `Live-Vertragstests laufen ausschließlich gegen Staging (${STAGING_HOST}); ` +
-      `konfiguriert ist "${host}". Testziel ist Staging, niemals Produktion.`,
+  assert.ok(
+    isAllowedLiveTarget(REPOSITORY_URL),
+    `Live-Vertragstests laufen nur gegen Test-Instanzen (${LIVE_HOSTS.join(', ')}); ` +
+      `konfiguriert ist "${safeHost(REPOSITORY_URL)}". Testziel ist nie Produktion.`,
   );
   const cred = resolveServiceCredential({
     user: process.env['SERVICE_USER'],
@@ -41,4 +58,12 @@ export function requireLiveTarget(): void {
     'SERVICE_USER / SERVICE_PASSWORD sind nicht gesetzt — `npm run test:live` ' +
       'lädt sie aus .env; ohne Anmeldung gibt es keinen Schreib-Vertrag zu prüfen.',
   );
+}
+
+function safeHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '(keine gültige URL)';
+  }
 }

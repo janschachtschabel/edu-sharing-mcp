@@ -1,0 +1,32 @@
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" }}
+{{- if .Values.global.metrics.servicemonitor.enabled }}
+{{- $sm := .Values.config.metrics.servicemonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "edusharing_common_lib.names.name" . }}
+  labels:
+    {{- include "edusharing_common_lib.labels.app" . | nindent 4 }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {{ include "edusharing_common_lib.labels.app" . | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  endpoints:
+    - port: http-management
+      path: /metrics
+      interval: {{ .Values.global.metrics.scrape.interval }}
+      scrapeTimeout: {{ .Values.global.metrics.scrape.timeout }}
+      {{- if $sm.bearerToken.enabled }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ required "config.metrics.servicemonitor.bearerToken needs config.existingSecret" .Values.config.existingSecret | quote }}
+          key: {{ $sm.bearerToken.secretKey }}
+      {{- end }}
+{{- end }}
+{{- end }}

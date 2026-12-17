@@ -48,3 +48,40 @@ export async function mapPool<T, R>(
   await Promise.all(Array.from({ length: n }, worker));
   return results;
 }
+
+/**
+ * A shared bound on concurrent tasks: at most `limit` run at once, the rest
+ * wait in arrival order. Unlike `mapPool` it is not tied to one list — several
+ * independent callers hand their tasks to the same limiter, which is how one
+ * batch of searches keeps ALL its repository requests under one ceiling.
+ *
+ * A waiting task whose `signal` aborts leaves the queue at once and rejects
+ * with the signal's reason; it is never started, and the slot it waited for
+ * goes to the next one. A task already running is not interrupted (that is
+ * the task's own business).
+ */
+export function createLimiter(limit: number): <T>(task: () => Promise<T>, signal?: AbortSignal) => Promise<T> {
+  const max = Math.max(1, Math.floor(limit));
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const next = () => {
+    running--;
+    waiting.shift()?.();
+  };
+  return <T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> => new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const start = () => {
+      signal?.removeEventListener('abort', leave);
+      running++;
+      task().then(resolve, reject).finally(next);
+    };
+    function leave() {
+      const at = waiting.indexOf(start);
+      if (at >= 0) waiting.splice(at, 1);
+      reject(signal!.reason);
+    }
+    if (running < max) { start(); return; }
+    waiting.push(start);
+    signal?.addEventListener('abort', leave, { once: true });
+  });
+}

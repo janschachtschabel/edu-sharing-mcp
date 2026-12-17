@@ -1,0 +1,167 @@
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1" }}
+{{- if .Values.global.metrics.rules.enabled }}
+{{- $sel := include "edusharing-mcp.promSelector" . -}}
+{{- $r := .Values.config.metrics.rules -}}
+# Every expression uses only series the server exports itself (src/server/metrics.ts,
+# src/rest/metrics-route.ts) plus Prometheus' own `up`. Thresholds, windows and
+# severities are PROPOSALS — there is no operating history behind them yet.
+# Each alert hangs on config.metrics.rules.<rule> (enabled, for, labels,
+# threshold), as the platform's rules ask (IT rules §6).
+#
+# A COUNTER SERIES EXISTS ONLY FROM ITS FIRST EVENT ON, and it is born with the
+# value 1. `increase()` and `rate()` need two samples of a series, so they read
+# the first event after every restart as "no change" — and for a rare event
+# (a thrown tool, an own 5xx) the first one is the one that
+# matters. The alerts on such counters therefore have two arms:
+#
+#   (increase(x[W]) > 0)  or  (x unless x offset W)
+#
+# W is the window the alert had as a plain rate, so an alert with a `for:` still
+# asks for events that keep coming; only the blind first W after a restart is closed.
+# The second arm is true while a series is younger than the window W, i.e. for
+# the event that created it. The ratio alerts (EduSharingMcpRepositoryFailing,
+# EduSharingMcpToolErrors) are left as plain rates on purpose: they ask for a SHARE
+# held over minutes, which one uncounted first event does not decide.
+#
+# Not expressible from these series, and therefore not here: "the repository is
+# unreachable" as /ready reports it (no gauge for it — the error-ratio alert is
+# the nearest thing), "the pod is gone" seen from outside (point an external
+# check at /health), and a CRASH LOOP: a recreated pod is a new series, so
+# nothing here can count restarts across pods. Take restarts from
+# kube_pod_container_status_restarts_total and memory from
+# container_memory_working_set_bytes where kube-state-metrics / cAdvisor are
+# scraped; EduSharingMcpRecentlyStarted below only says that a start happened.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "edusharing_common_lib.names.name" . }}
+  labels:
+    {{- include "edusharing_common_lib.labels.app" . | nindent 4 }}
+    {{- with .Values.config.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: edusharing-mcp
+      rules:
+        {{- with $r.down }}{{- if .enabled }}
+        - alert: EduSharingMcpDown
+          expr: up{ {{- $sel -}} } == 0 or absent(up{ {{- $sel -}} })
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: edusharing-mcp is not being scraped — the one instance is down or unreachable.
+        {{- end }}{{- end }}
+        {{- with $r.recentlyStarted }}{{- if .enabled }}
+        - alert: EduSharingMcpRecentlyStarted
+          # Honest about what it can see: ONE fact, "this process is young".
+          # `changes(process_start_time_seconds[…])` would look like a restart
+          # counter and is not one — a recreated pod is a new series, and a new
+          # series has no change. A start drops every pending confirmation and
+          # the owners of running b-api jobs, which is why it is worth a line;
+          # whether it is a crash loop is a question for kube-state-metrics.
+          expr: time() - process_start_time_seconds{ {{- $sel -}} } < {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: edusharing-mcp started less than {{ .threshold }} s ago — pending confirmations from before that are gone.
+        {{- end }}{{- end }}
+        {{- with $r.repositoryFailing }}{{- if .enabled }}
+        - alert: EduSharingMcpRepositoryFailing
+          # outcome: 1xx…5xx by status class, error (no answer at all) —
+          # src/repo/repo-fetch.ts.
+          expr: |
+            sum(rate(edusharing_mcp_upstream_requests_total{ {{- $sel -}} ,outcome=~"5xx|error"}[5m]))
+              /
+            sum(rate(edusharing_mcp_upstream_requests_total{ {{- $sel -}} }[5m]))
+              > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: The repository answers 5xx or not at all for a large share of calls.
+            description: This is the alert that replaces a /ready probe — the pod is healthy, its repository is not.
+        {{- end }}{{- end }}
+        {{- with $r.toolErrors }}{{- if .enabled }}
+        - alert: EduSharingMcpToolErrors
+          # outcome: ok, error (answered with isError — includes deliberate
+          # refusals such as a write without a login), thrown.
+          expr: |
+            sum(rate(edusharing_mcp_tool_calls_total{ {{- $sel -}} ,outcome=~"error|thrown"}[10m]))
+              /
+            sum(rate(edusharing_mcp_tool_calls_total{ {{- $sel -}} }[10m]))
+              > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: A large share of tool calls ends in an error.
+        {{- end }}{{- end }}
+        {{- with $r.toolThrows }}{{- if .enabled }}
+        - alert: EduSharingMcpToolThrows
+          # Two arms — see the note on first events at the top of this file. A
+          # tool that throws once after a restart is exactly the first event.
+          expr: |
+            (sum by (tool) (increase(edusharing_mcp_tool_calls_total{ {{- $sel -}} ,outcome="thrown"}[15m])) > 0)
+              or
+            (sum by (tool) (edusharing_mcp_tool_calls_total{ {{- $sel -}} ,outcome="thrown"}
+              unless edusharing_mcp_tool_calls_total{ {{- $sel -}} ,outcome="thrown"} offset 15m) > 0)
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: A tool handler threw instead of answering — a defect, not a refusal.
+        {{- end }}{{- end }}
+        {{- with $r.serverErrors }}{{- if .enabled }}
+        - alert: EduSharingMcpServerErrors
+          # Only 5xx that are the SERVER's own fault. Left out, each for a reason
+          # read from the code (route labels: `routeClass` in src/server/http-app.ts):
+          #   route="ready"  503 means the REPOSITORY is unreachable — its purpose.
+          #   route="api"    a repository call that fails inside a REST handler is
+          #                  answered 500 (src/rest/routes.ts).
+          # Both are the repository's state — EduSharingMcpRepositoryFailing. The
+          # price: a defect in an /api handler is not seen HERE (it is logged as
+          # "rest handler error"). What remains is a 5xx from /mcp, the sign-in
+          # and OAuth endpoints and the static pages.
+          # Two arms — see the note on first events at the top of this file.
+          expr: |
+            (sum(increase(edusharing_mcp_http_requests_total{ {{- $sel -}} ,route!~"ready|api",status=~"5.."}[5m])) > 0)
+              or
+            (sum(edusharing_mcp_http_requests_total{ {{- $sel -}} ,route!~"ready|api",status=~"5.."}
+              unless edusharing_mcp_http_requests_total{ {{- $sel -}} ,route!~"ready|api",status=~"5.."} offset 5m) > 0)
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: edusharing-mcp keeps answering 5xx of its own making (not /ready, not /api).
+        {{- end }}{{- end }}
+        {{- with $r.slowRequests }}{{- if .enabled }}
+        - alert: EduSharingMcpSlowRequests
+          # The /mcp response is held until the tool call is answered, so a write
+          # that sets a source URL (up to 60 s) legitimately sits in the top buckets.
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(edusharing_mcp_http_request_duration_seconds_bucket{ {{- $sel -}} ,route="mcp"}[10m]))
+            ) > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: p95 of /mcp requests is above the proposed threshold.
+        {{- end }}{{- end }}
+        {{- with $r.slowTool }}{{- if .enabled }}
+        - alert: EduSharingMcpSlowTool
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, tool) (rate(edusharing_mcp_tool_duration_seconds_bucket{ {{- $sel -}} }[10m]))
+            ) > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: p95 of one tool is above the proposed threshold.
+        {{- end }}{{- end }}
+        {{- with $r.memoryNearLimit }}{{- if .enabled }}
+        - alert: EduSharingMcpMemoryNearLimit
+          # Being killed for memory in the middle of a write is the outcome the
+          # server's other rules work to avoid.
+          expr: process_resident_memory_bytes{ {{- $sel -}} } > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: Resident memory is close to the container limit.
+        {{- end }}{{- end }}
+        {{- with $r.eventLoopLag }}{{- if .enabled }}
+        - alert: EduSharingMcpEventLoopLag
+          expr: nodejs_eventloop_lag_seconds{ {{- $sel -}} } > {{ .threshold }}
+          {{- include "edusharing-mcp.ruleTail" . | nindent 10 }}
+          annotations:
+            summary: The event loop is delayed — something blocks the single thread.
+        {{- end }}{{- end }}
+{{- end }}
+{{- end }}

@@ -378,7 +378,7 @@ export function registerSkillRegistryTool(server: McpServer): void {
         }
         return { content: [{ type: 'text' as const, text: renderRegistry(narrowed.view, reason, narrowed) }] };
       } catch (err) {
-        return toolError('Fehler beim Laden der Skill-Registry', err);
+        return toolError('Fehler beim Laden der Skill-Registry', err, { json: params.outputFormat === 'json' });
       }
     },
   );

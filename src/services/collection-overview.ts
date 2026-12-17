@@ -24,7 +24,7 @@ import type { EduNode } from '../repo/repo-types.js';
 import { getCollectionContents, readNodeBreadcrumb, readNodeMetadata } from '../repo/repo-node.js';
 import { formatNode, formatNodes } from '../nodes/formatter.js';
 import { isCollectionNode } from '../nodes/node-kind.js';
-import { collectionTextOf } from '../profile/profile.js';
+import { readCollectionText } from './compendium.js';
 import { flattenText } from '../text/text-sanitize.js';
 import type { Capabilities } from '../server/capabilities.js';
 import { buildCompendiumView } from './compendium-view.js';
@@ -34,7 +34,7 @@ import { listCollectionTree } from './collection-tree-flat.js';
 import type { CollectionOrder } from './collection-position.js';
 import { ensureRegistryFor } from './skill-registry-cache.js';
 import { DESCRIBED_MAX, describeEntries } from './skill-registry.js';
-import { failureCode, type FailureCode } from './failure-code.js';
+import { failureFields, type FailureCode, type MissingPart } from './failure-code.js';
 
 export const OVERVIEW_PARTS = ['breadcrumb', 'collectionText', 'stats', 'skills', 'subcollections', 'contents'] as const;
 export type OverviewPart = (typeof OVERVIEW_PARTS)[number];
@@ -107,7 +107,7 @@ export interface CollectionOverview {
       originalId?: string;
     }>;
   };
-  missing: Array<{ part: OverviewPart; code: PartCode }>;
+  missing: Array<MissingPart<OverviewPart, PartCode>>;
 }
 
 export type OverviewResult =
@@ -126,8 +126,8 @@ function headError(status: number): { code: OverviewErrorCode; message: string }
 }
 
 /** A part's failure as a code — never the repository's own text. */
-function partCode(err: unknown): PartCode {
-  return err instanceof NotChecked ? 'not_checked' : failureCode(err);
+function partMissing(part: OverviewPart, err: unknown): MissingPart<OverviewPart, PartCode> {
+  return err instanceof NotChecked ? { part, code: 'not_checked' } : { part, ...failureFields(err) };
 }
 
 /** The head read, following a reference to its original. */
@@ -163,20 +163,23 @@ export async function getCollectionOverview(collectionId: string, opts: Overview
   };
   const wanted = new Set(opts.include);
 
-  if (wanted.has('collectionText')) {
-    const text = collectionTextOf(node.properties) ?? '';
-    const outline = text ? buildCompendiumView(text, {}).outline : [];
-    const toc = outline.filter(o => o.depth <= TOC_MAX_DEPTH).map(o => ({ title: flattenText(o.title), depth: o.depth }));
-    overview.collectionText = {
-      hasText: text.length > 0,
-      chars: text.length,
-      toc,
-      headings: outline.length,
-      ...(toc.length < outline.length ? { tocDepthLimited: true as const } : {}),
-    };
-  }
-
   const parts: Partial<Record<OverviewPart, () => Promise<void>>> = {
+    collectionText: async () => {
+      const read = await readCollectionText(id, node.properties);
+      // An unread text is a failed part, never `hasText: false`: that says the
+      // collection has none, and a refused or unanswered read looked at nothing.
+      if (!read.ok) throw new Error(read.status ? `collectionText: HTTP ${read.status}` : 'collectionText: no answer');
+      const text = read.text ?? '';
+      const outline = text ? buildCompendiumView(text, {}).outline : [];
+      const toc = outline.filter(o => o.depth <= TOC_MAX_DEPTH).map(o => ({ title: flattenText(o.title), depth: o.depth }));
+      overview.collectionText = {
+        hasText: text.length > 0,
+        chars: text.length,
+        toc,
+        headings: outline.length,
+        ...(toc.length < outline.length ? { tocDepthLimited: true as const } : {}),
+      };
+    },
     breadcrumb: async () => {
       const { ok, chain, status } = await readNodeBreadcrumb(id);
       if (!ok) throw new Error(`breadcrumb: HTTP ${status}`);
@@ -243,7 +246,7 @@ export async function getCollectionOverview(collectionId: string, opts: Overview
   const run = OVERVIEW_PARTS.filter(p => wanted.has(p) && parts[p]);
   const settled = await Promise.allSettled(run.map(p => parts[p]!()));
   settled.forEach((s, i) => {
-    if (s.status === 'rejected') overview.missing.push({ part: run[i]!, code: partCode(s.reason) });
+    if (s.status === 'rejected') overview.missing.push(partMissing(run[i]!, s.reason));
   });
   return { ok: true, overview };
 }

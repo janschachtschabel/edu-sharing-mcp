@@ -9,6 +9,350 @@ to [Semantic Versioning](https://semver.org/).
 The version is set to 2.0.0 ahead of the release; the renames below are breaking for
 existing clients and deployments.
 
+### Fixed (2026-12-16)
+
+- **`add_to_collections` preview carries the confirm key in `structuredContent`.** When materials were not public the
+  preview's structured part held only `notPublic`, so a client that renders it instead of the text could not confirm.
+  It now carries `confirmToken` and `expiresAt` (the very token the text prints). A text-only preview stays text-only.
+- **`get_node_details` with `outputFormat: "json"` and a missing node** answers JSON text (equal to its
+  `structuredContent`) instead of the prose sentence; markdown is unchanged.
+- **`update_contents` and `update_content` name keys they do not know.** An entry such as
+  `{nodeId, learningResourceType}` was answered "kein zu änderndes Feld" because the schema stripped the key. The
+  input objects are now open (`additionalProperties` in `tools/list`), and the refusal names each unknown key,
+  points a search-filter name at its write name (`contentType`, `licenseKey`) and lists the accepted fields.
+- **A refused vocabulary value without a near entry names the next step**: `lookup_vocabulary` with the vocabulary
+  to ask for, in every write tool that validates a vocabulary field.
+
+### Changed — the collection text is read and written in the content store where the repository has one (2026-12-16)
+
+- **edu-sharing 12.0 keeps a collection's text as the content property `ccm:ai_compendium`** (Markdown, read and
+  written through `…/property/content`). `get_collection_text`, `includeCompendium`, `/api/compendium`,
+  `get_collection_overview`, `get_node_details` and `fetch` read it there through one reader
+  (`readCollectionText`): a non-empty content text wins, an empty one falls back to the ordinary property
+  (`ccm:oeh_collection_compendium_text` on WirLernenOnline), and a content read that fails is reported as unread,
+  never as "no text". `update_collection_text` writes the content store, shows the text a person sees today as the
+  "before" of the preview, and **removes from both stores** (an empty content store would otherwise let the older
+  text reappear); a partial removal is `write_unverified` and names what remained. `decide_suggestion` accepts a
+  proposal for either id of the text into the store in use. Instances without the endpoint (answer 404 to a
+  read-only probe, asked once per process) keep today's behaviour and send no content request.
+- **Search hits carry `compendiumPossible`** where a collection has the aspect `ccm:ai_data` and no text in the
+  ordinary property: the text may be in the content store, which neither search nor metadata shows (rendered
+  "Sammlungstext: möglicherweise vorhanden"). `hasCompendium` keeps its meaning. A collection search through the
+  mds `collections` query no longer finds a collection by a text that lives in the content store.
+- Profile: `collections.text` is `{content?, property?, write}` (at least one of the two); `profiles/wlo.json`
+  names both. The availability probes (`treeEndpointAvailable`, `contentStoreAvailable`) live in
+  `services/repo-features.ts`.
+
+### Changed — `create_collection_tree` creates a tree in one request where the repository can (2026-12-16)
+
+- **On a repository with the collection tree endpoint (edu-sharing 12.0, `POST …/collections/-home-/{parent}/tree`)
+  every subtree of new collections is created in ONE atomic request** — a failure leaves nothing behind instead
+  of a half-built tree, and 57 collections took 2.2 s instead of 19.9 s. A merge tree sends one request per
+  subtree that hangs below a collection that was there before. The answer, the preview, the confirmation key and
+  the plan key are unchanged. Where the endpoint is missing (answer 404 to a read-only probe, asked once per
+  process) the collections are created one by one as before. Scope is sent on every node (the endpoint does not
+  inherit it), positions are stored by the request (`order=true`), and one read of the new subtree compares
+  title, description, metadata and scope; a node that is not as sent is `unverified`.
+
+### Fixed — vocabulary guesses on writes and the key in batch previews (2026-12-16)
+
+- **A write no longer stores a substring guess of a vocabulary value.** `create_content`, `update_content`,
+  `update_contents`, `create_collection_tree` and `suggest_metadata` take a subject, level, content type or
+  other vocabulary value only by its name, an alias or its URI; "Wirtschaft" was stored as Agrarwirtschaft.
+  The call is refused with `rejected` and `candidates: [{field, value, suggestions}]`, the guess first. Search
+  and filters resolve as before, ported from release/v1.8.0.
+- **The previews of `update_contents` and `attach_fulltexts` carry `confirmToken` and `expiresAt` in
+  `structuredContent`**, the same key the text prints. Both previews return structured content, and a client
+  that shows that part instead of the text (Claude Code does) handed the model a preview without a key, so the
+  plan could not be confirmed. Text-only previews stay text-only.
+
+### Added — planned writes and the batch tools (2026-12-16; ported from release/v1.8.0)
+
+- **Seven batch tools**: `update_contents`, `add_to_collections`, `remove_from_collections`,
+  `submit_contents`, `attach_fulltexts`, `create_collection_tree` and `delete_collections` change up to 200
+  items (a collection tree up to 250 nodes) with ONE confirmation. The server holds the confirmed plan and runs it in calls of about 40 s; an
+  unfinished plan answers `complete: false` with a `continuationToken`. They are listed wherever their single
+  counterpart is (`attach_fulltexts` with `attach_fulltext`, `submit_contents` with `submit_content`), ported
+  from release/v1.8.0.
+- **A confirmation key is bound to the identity that previewed it.** The identical change set presented by
+  another login answers `confirm_invalid` with `reason: "mismatch"` and leaves the key redeemable by its owner;
+  before, whoever sent the same change set could redeem it under their own rights, ported from release/v1.8.0.
+- **A plan key can be presented again by the same identity for 30 minutes** to continue the plan or replay its
+  result, so a lost answer no longer costs the whole plan. Plans live in memory on one instance; after a
+  restart a key answers `plan_expired`, ported from release/v1.8.0.
+- New error codes `plan_expired`, `plan_mismatch` and `too_many_plans` (`docs/ERROR-CODES.md`), ported from
+  release/v1.8.0.
+- New metrics `edusharing_mcp_plans_held` and `edusharing_mcp_fulltext_held_bytes`, ported from release/v1.8.0.
+- `update_content`: `addDiscipline`, `addEducationalContext` and `addUserRole` add values instead of replacing
+  them (hidden where the profile cannot write the dimension); `keywords` is bounded; the dimension fields take
+  one label or a list; the preview opens with the named subject; `create_collection` reports a read-back that
+  throws after the collection exists as created-but-unverified, ported from release/v1.8.0.
+- Live tests for the batch steps and for a collection's subject, level and keywords
+  (`tests/live/collection-structure.test.ts`); they write to a test repository and run only with
+  `npm run test:live`, ported from release/v1.8.0.
+
+### Fixed — search and error answers from the live test (2026-12-14)
+
+- A collection that is also a Themenseite was dropped from the collections bucket
+  even when the topic-pages bucket was not requested, so a collections-only search
+  never showed it. It now leaves the collections bucket only when the topic-pages
+  bucket lists it.
+- Content searches no longer send a title variant: ngsearch refuses `cclom:title`
+  as a criterion (HTTP 400 on stock, WLO staging and 12.0, measured 2026-12-14), so
+  every search spent a request on it and `search_content_many` reported every
+  query as incomplete. With framing words in the query, the synonym variant is
+  left out as before, now by rule rather than by the variant cap.
+- `search_collections` with `outputFormat: "json"` answers JSON when nothing
+  matches (it answered a prose sentence); in markdown the advice sentence now
+  appears instead of "Gefundene Treffer gesamt: 0, zeige 0".
+- `search_content_many` refuses a filter name it does not know (`invalid_input`)
+  instead of ignoring it, so a typo no longer reads as a filtered result.
+- A call the MCP SDK refuses before the tool runs — arguments outside the input
+  schema, an unknown tool — carries `structuredContent.error` with
+  `invalid_input`, like every other refusal.
+
+### Added — graceful shutdown, IPv6 /64 rate-limit keys (2026-12-14; ported from release/v1.8.0)
+
+- **A stop signal lets the work in hand finish** (`src/server/shutdown.ts`). On SIGTERM/SIGINT the HTTP server
+  stops accepting, waits for running requests and running tool calls (`src/server/work-in-flight.ts`, counted at
+  the one seam every tool passes, because with SSE a handler can return while its tool still runs), and exits
+  `0` — or `1` after `SHUTDOWN_GRACE_MS` (70 s, the slowest write's budget plus margin); a second signal ends
+  the wait at once. Before, Node as PID 1 ignored SIGTERM and every deploy ended in SIGKILL mid-call.
+  `docker-compose.yml` sets `init: true` and `stop_grace_period: 75s`; the Helm chart's
+  `terminationGracePeriod` is 90.
+- **Rate limits count an IPv6 client by its /64** (`addressUnit` in `src/server/rate-limit.ts`): one customer
+  usually holds a whole /64, and per full address it had ~2^64 budgets for the request limiter and the
+  login-guessing guard alike. An IPv4-mapped address keeps its own IPv4, loopback stays loopback, a zone id
+  cannot make the cut throw.
+
+### Added — calls through the b-api: delegation token is no login, `TRUSTED_PROXY_CIDRS`, Helm chart (2026-12-11; ported from release/v1.8.0)
+
+- **The b-api's delegation token is no login here** (`auth/bapi-delegation.ts`). A call through the b-api's
+  generic proxy carries `Authorization: Bearer bdt_…` or `X-Bapi-Delegation`; it used to read as an unusable
+  Bearer and answer 401 on every such call. It now reads as "no login": no 401, nothing of it reaches the
+  repository, and — unlike release/v1.8.0 — such a call is served as the repository's guest, never with the
+  service account (MCP concept "Nutzerkontext und B-API als Router", 2026-12-09, decision 7). A person's own
+  login in `Authorization` beside `X-Bapi-Delegation` stays theirs. The `mcp request` log line carries
+  `via: "bapi"`. Every entry point reads a login through `ownAuthorization` (guard). `WLO_AUTH_HEADER` from
+  release is not ported: under the concept the person's token travels in `Authorization` itself.
+- **`TRUSTED_PROXY_CIDRS`** (`server/trusted-proxies.ts`): networks of the b-api's proxy whose
+  `X-Forwarded-For` hops `clientKey` walks past, up to the first address outside them, so every caller of the
+  b-api gets its own rate-limit budget. A hop that is no plain address stops the walk; rejected entries and a
+  `/0` are named at start. Forwarded by `docker-compose.yml`, documented in `.env.example`, both READMEs,
+  `docs/DEPLOYMENT.md`. Not ported with it: `X-WLO-Client-Address`.
+- **Helm chart** `deploy/helm/edusharing-mcp/`, ported from release/v1.8.0 and adapted: neutral names
+  (`edusharing-mcp`, alerts `EduSharingMcp*` on the `edusharing_mcp_*` series), the core's variables (every one
+  `docker-compose.yml` passes is settable; the five credentials only from `config.existingSecret`),
+  `config.REPOSITORY_URL` required because the server has no default repository, no session-exchange Ingress,
+  no alerts on shed or queued repository calls (no such bound here), memory limit 512Mi as in compose, and
+  `terminationGracePeriod: 90` above the server's drain. `tests/guards/helm-chart.test.ts` reads the files:
+  one replica, `/health` probes only, the grace period above `SHUTDOWN_GRACE_MS`, no credential in values,
+  compose parity, and alert rules that name only series and label values the source emits. Linted
+  (`helm lint --strict`) and rendered with helm 3.22; not installed on a cluster.
+- **Docs:** `docs/INTEGRATION.md` lists the seven tools it lacked (`search_content_many`,
+  `count_content_matches`, `find_content_by_url`, `list_collection_tree`, `get_collection_overview`,
+  `attach_fulltext`, `delete_own_content`) and the four b-api flow tools; stale tool counts in both READMEs,
+  `docs/INTEGRATION.md` and `docs/DEPLOYMENT.md` corrected, and `tests/guards/docs-claims.test.ts` now also
+  checks "all N tools" / "alle N Werkzeuge".
+
+### Added — error state in the widgets, structured `capability_missing` notices (2026-12-10; the widget part ported from release/v1.7.0)
+
+- **A widget whose tool call failed says so** instead of "Keine Treffer gefunden." (`shared/failure.ts`, ported):
+  an error result (`structuredContent.error` or a bare `isError`) and a wait that expired with nothing both show
+  their own sentence, spoken once by the live region; a known `retryAfter` is named, `not_found`/`forbidden` read
+  as "not there or not readable with this login". Nothing from the payload is printed. Wording is neutral (no
+  instance name), unlike release.
+- **`structuredContent.notices`** carries `{code: "capability_missing", param, capability}` for an enrichment
+  parameter the instance cannot serve — the same selection as the existing text notice, which stays. Every
+  advertised success shape declares `notices`, so a strict client accepts it (`docs/ERROR-CODES.md` §4).
+
+### Added — b-api flows: `start_flow`, `list_flows`, `flow_status`, `cancel_flow` (2026-12-10, ported from release/v1.7.0)
+
+- **Start, watch and cancel b-api flows as the signed-in person**, through the repository's b-api proxy
+  (`{REPOSITORY_URL}/rest/bapi`). Listed only where `BAPI_FLOWS` names at least one flow (capability
+  `bapiFlows`); no flow is released by default, and there is no anonymous start-up probe. Only a personal login
+  is taken — the shared service account is refused even where `ALLOW_SERVICE_WRITES` lets it write.
+- `start_flow` is two-step. For `node-metadata-write` the records are checked first (1–50, a single record,
+  writable for this login, not a collection's reference — the flow would write onto the copy) and the preview
+  names each one and the fields that are replaced, without values. Another released flow's inputs are shown raw
+  (first 600 characters) and bound by their SHA-256. A 4xx after the confirmation started nothing; a 429, a 5xx
+  or no answer is reported open.
+- Two deliberate exceptions, said in preview and description: no field values before the confirmation (the flow
+  makes them up), and no read-back of our own — `flow_status` passes on the b-api's report.
+- Which job belongs to whom is held in memory (30 days, 500 per account), because through the proxy any person
+  reads any job by its id (measured 2026-11-18). A restart forgets it; the answer says so.
+- Errors use the fixed codes (`forbidden`, `not_found`, `upstream_busy`, …) with our `reason` and the b-api's own
+  code as `bapiCode`. The start-up log says how many flows `BAPI_FLOWS` switches on and how many entries it drops.
+- Unlike release: tool names without `wlo_`, no default flow, no proxy probe, the owner is the login's account
+  name, and a key presented twice is `confirm_invalid` instead of a replay. `tests/live/bapi-flows.test.ts`
+  measures the proxy read-only (M1–M3).
+
+### Added — `delete_own_content` (2026-12-10, ported from release/v1.7.0)
+
+- **Delete up to ten of the person's OWN records**, and nothing else. A record is deleted only when it is a
+  record (not a collection, folder or reference), its `cm:creator` is the login's account (read from `-me-`), it
+  lies in the personal area (up to three plain folders deep), has no usage and is explicitly not public. Every
+  condition is checked in the preview and again right before the delete; a node that fails one stays, with its
+  code (`not_own`, `in_use`, …) — an answer per node, not an error. Only a 404 after our delete counts as deleted;
+  a 5xx is looked at again and otherwise reported open. Personal login only: the shared service account is refused
+  even where `ALLOW_SERVICE_WRITES` lets it write (`auth_required`, `reason: personal_login_required`).
+- One confirmation covers every listed node: the change set gained `items`, one line per node, bound into the
+  fingerprint. A verdict that changes between preview and confirmation makes the key not fit (`confirm_invalid`).
+- Unlike release it runs in one call, without the plan mechanics; a delete without an answer is reported open
+  instead of being continued by a later call.
+
+### Added — `attach_fulltext` (2026-12-10, ported from release/v1.7.0)
+
+- **A full text in a record's own `textContent`**, two-step like every curation tool and read back through
+  `GET …/textContent`. Only for a record WITHOUT content: writing the text replaces the record's content, so a
+  record with a file, an earlier text without `replace`, a linked record and a collection or folder are refused
+  before any key (`rejected` with `reason`). The record is checked again right before the write; a reference is
+  written on its original. The text is bound to the confirmation by its full SHA-256. Registered on every
+  instance — the endpoint is stock edu-sharing — so the curation tools are 15 under WLO and 14 on stock.
+- Not ported: the batch variant `attach_fulltexts` and the plan mechanics it runs on.
+
+### Added — `GET /openapi.yaml` for the instance's HTTP surface (2026-12-10, ported from release/v1.7.0)
+
+- `docs/openapi.yaml` (OpenAPI 3.1) describes every public HTTP path besides the MCP protocol: the
+  REST layer, the access-block and OAuth endpoints, the pages. `GET /openapi.yaml` delivers it cut
+  to what THIS instance serves — a REST route its profile cannot back, a page its page directory
+  lacks, and the access-block/OAuth endpoints when they are not set up are left out. The routers
+  decide, not a second list. The text is neutral; the repository name is filled in.
+- `tests/rest/openapi.test.ts` reads the dispatch code and keeps the document's paths in step with
+  it both ways, checks every `$ref` and the version. Methods, parameters and schemas are read by hand.
+- The image carries `docs/openapi.yaml` (`Dockerfile`, `.dockerignore`).
+
+### Changed — log format and personal data in the log (2026-12-10, ported from release/v1.7.0)
+
+- **Breaking for log queries:** the fixed fields are now `timestamp`, `level`, `service`, `message`
+  (were `ts`, `level`, `name`, `msg`).
+- In HTTP mode the log goes to **stdout**, where a container platform collects it; under stdio it
+  stays on stderr, because stdout carries the MCP framing there.
+- `LOG_LEVEL` (`debug` | `info` | `warn` | `error`, default `info`) drops lines below the threshold.
+- A client address, an account name or a search term is written only as a per-process pseudonym
+  (`~` + 12 hex characters) by default; `LOG_PERSONAL_DATA=plain` writes the values. A failing
+  `/api/search/<term>` or `/api/skills/<id>` logs the route, not the path.
+
+### Changed — one shape for every 429 of this server (2026-12-10, ported from release/v1.7.0)
+
+- `Retry-After` is the rest of the refusing limiter's window instead of a fixed 60 or 600, and the
+  body repeats it with a code: `rate_limited` (a request budget) or `too_many_logins` (the
+  distinct-login guard). `/mcp` answers as a JSON-RPC error (`-32029`, `data: {code, retryAfter}`);
+  `/api`, `/auth*` and `/oauth*` answer `{error, code, retryAfter}`, with German text on the pages a
+  person reads. **Breaking** for a client that parsed the old `/mcp` body `{error}`.
+- `edusharing_mcp_rate_limited_total{limiter}` counts the refusals by code.
+
+### Added — Prometheus metrics and an internal port (2026-12-10, ported from release/v1.7.0)
+
+- `GET /metrics` serves counters and histograms in the Prometheus text format, all named
+  `edusharing_mcp_*` (release/v1.7.0 used `wlo_*`): HTTP requests and their duration by route
+  class and status, tool calls by outcome and duration, tool errors by contract code, and
+  repository calls by status class and duration; plus `edusharing_mcp_build_info`, the sizes of
+  the skill-registry cache and the confirmation store, and the usual `process_*`/`nodejs_*`
+  values. Every tool is counted, also those registered with the SDK's plain `server.tool`.
+- On the public port `/metrics` exists only with `METRICS_TOKEN` (Bearer, at least 16
+  characters). `INTERNAL_PORT` opens a second listener for `/health`, `/ready` and `/metrics`
+  only, bound with `INTERNAL_BIND_ADDR`; `INTERNAL_PATHS_PUBLIC=0` takes `/ready` and
+  `/metrics` off the public port.
+
+### Added — request id and trace on every answer and log line (2026-12-10, ported from release/v1.7.0)
+
+- Every HTTP answer carries `X-Request-Id` and `X-Trace-Id`, exposed to browsers through
+  `Access-Control-Expose-Headers`. A caller's own `X-Request-Id` is kept when it is a plain
+  token, a caller's well-formed B3 trace (`b3` or `X-B3-*`) is kept; otherwise both are
+  generated per request.
+- Every log line written while a request is handled carries `req`, `trace_id`, `span_id` and,
+  when the caller sent one, `client_trace_id`. A logged field cannot overwrite them.
+- Calls to the repository continue the trace as a child span (`X-B3-TraceId`,
+  `X-B3-ParentSpanId`, a fresh `X-B3-SpanId`, the caller's sampling decision) and carry
+  `x-client-trace-id`. No other host receives them.
+
+### Added — `GET /ready` and baseline response headers (2026-12-10, ported from release/v1.7.0)
+
+- `GET /ready` answers whether the repository is reachable: `200 {"status":"ready","upstream":"ok",…}`
+  or `503 {"status":"not_ready","upstream":"unreachable"|"slow","retryAfter":…}` with
+  `Retry-After`. The repository is probed anonymously with a one-hit search, at most once per
+  30 s however often the endpoint is called, and a caller waits at most 5 s. Like `/health` it
+  spends no rate-limit budget. `READY_PROBE_MS` (default 30 000, `0` = on demand only) sets the
+  periodic probe, which also warms the search path after a start.
+- Every HTTP answer carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+
+### Fixed — unreachable topic-page sources read as "no Themenseite" (2026-12-09)
+
+- `search_topic_pages` and `get_topic_page_content` by `query` name the parts of the page
+  search that did not answer in `missing` (`portals`, `collections`, `candidates`) instead of
+  answering "Keine Themenseiten gefunden". The top-level collection listing reported an outage
+  as an empty list, so the `topicPages` bucket of `search_all` never carried its `missing`
+  entry either; it does now, with the repository's wait.
+- `search_topic_pages` by `collectionId` answers a refused or failed read with its error code;
+  only a collection that is not there (404) is the plain miss.
+- A repository that cannot be reached names the network cause:
+  `fetch failed (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)` instead of `fetch failed`. Code and
+  `outcomeOpen` are unchanged.
+
+### Added — coded error answers for every tool (2026-12-09, ported from release/v1.7.0)
+
+Every failed tool call now answers with `isError: true` and
+`structuredContent.error {code, message, …}`; a call with `outputFormat: "json"` gets the
+same object as its first text block. The codes are stable English identifiers
+(`invalid_input`, `not_found`, `forbidden`, `auth_required`, `timeout`, `upstream_busy`,
+`upstream_error`, `internal_error`, `confirm_invalid`, `rejected`, `write_unverified`,
+`nothing_to_do`, …), listed in the new `docs/ERROR-CODES.md` and kept equal to the code by
+a test. A profile may reword the sentences, never the codes.
+
+- Every advertised `outputSchema` is published as `anyOf: [success, error]`. The MCP SDK
+  client validates `structuredContent` also on `isError` results, so a coded error under a
+  success-only schema reached the client as `-32602` and neither code nor message arrived
+  (this hit `ambiguous_collection` on `list_collection_tree` and friends).
+- `upstream_busy` (429/503) carries `retryAfter`: the repository's `Retry-After`, else 10 s.
+- Every write-tool error carries `outcomeOpen`: `false` only where nothing can have been
+  written (refused before sending, a 4xx other than 429, a connection never made), `true`
+  otherwise — look before repeating a create.
+- A mistake of this server answers `internal_error` with no detail; the detail goes to the
+  log only.
+- Answers that bundle several reads name the parts that did not come back in
+  `missing: [{part, code, retryAfter?}]` instead of an empty list (`search_all`,
+  `get_related_content`, `get_node_details`, `get_nodes_details`, besides the tools that
+  already had it).
+- REST `/api/*` error bodies carry the same `code` (400 `invalid_input`, 404 `not_found`,
+  403 `forbidden`, 500 with the failure code).
+
+### Added — `search_content_many` and collections by name (2026-12-08, ported from release/v1.7.0)
+
+`search_content_many` runs up to 8 content searches in one call, up to 5 short hits each
+(nodeId, title, URL, description up to 200 characters, type, level, licence), under the
+caller's own `id` per query. It is built for time rather than as the single search in a
+loop: three query variants instead of five, ten candidates per variant (25 with a
+licence), one pool of six repository requests for the whole call, and deadlines of 8 s
+per query and 15 s per call — queued requests of a query past its deadline are never
+sent. A query that did not answer, or whose filter does not resolve or cannot be
+filtered on this repository, is named in `missing` (`timeout`, `upstream_busy`,
+`unresolved_filter`, `unsupported_filter`, …), never shown as an empty list and never
+searched unfiltered. `distinct: true` shows each material — a reference counts as its
+original, two records of one URL as one — only under the query it fits best, refilled
+from that query's own window. A licence is checked exactly; a licence group ("OER") is
+refused, because it costs one search per licence. Shared filters apply to every query,
+a per-query filter replaces its namesake, and a blank one replaces nothing.
+
+The tools that work on ONE collection — `get_collection_contents`,
+`search_within_collection`, `browse_collection_tree`, `get_collection_text`,
+`get_collection_overview` and `list_collection_tree` — also take its title as
+`collection` instead of its nodeId. Exactly one collection with the same title (case
+and space/hyphen aside; ä/ae, ß/ss and a missing separator only when nothing matches
+strictly, and then said) is taken — never a prefix, never a guess. "Exactly one" is
+only said over searches that answered in full and whose windows were not filled; one
+equal title behind a full window is verified once with wider windows. Otherwise the
+call ends with `ambiguous_collection` (`error.reason`: `several`, `none`,
+`unverified`) and up to five candidates with their paths, and the tool does not run.
+The top-level collections are read beside both indexes, because neither returns them
+reliably. Where the profile can filter on subjects, `discipline`
+(`collectionDiscipline` on `search_within_collection`, whose `discipline` filters the
+contents) tells namesakes apart; a namesake without any subject is never taken for a
+subject asked for. A resolved name is said first in the answer and carried as
+`resolvedCollection`. Both collection backends now report whether they answered and
+whether their window was full (`searchCollectionsResult`), so a down index is no
+longer indistinguishable from an empty one.
+
 ### Added — `get_collection_overview` and `list_collection_tree` (2026-12-08, ported from release/v1.7.0)
 
 `get_collection_overview` answers for ONE collection in one call: head, path, stats,
@@ -34,8 +378,7 @@ all equal, or only one — the whole list is by title), with `childrenPositioned
 `subcollectionsPositioned` saying which case held. `ccm:collection_ordered_position`
 is a core property; sorting by it and the `maxItems=0` content count were measured on
 stock `-default-` (2026-12-08). A collection is now recognised as a `ccm:map` WITH the
-`ccm:collection` aspect (`nodes/node-kind.ts`), so a plain folder is not one. Neither
-tool takes a collection title yet; that comes with the by-name lookup.
+`ccm:collection` aspect (`nodes/node-kind.ts`), so a plain folder is not one.
 
 ### Added — `count_content_matches` and `find_content_by_url` (2026-12-08, ported from release/v1.7.0)
 

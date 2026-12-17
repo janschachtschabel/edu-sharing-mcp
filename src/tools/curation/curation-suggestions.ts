@@ -41,11 +41,15 @@ import {
   confirmOrExplain,
   rejectionReply,
   errorText,
+  writeFailedText,
   plainText,
   preparedReply,
   recordTitle,
   fieldLabel,
   timeoutOrError,
+  candidatesField,
+  candidatesOf,
+  type FieldCandidates,
 } from './curation-shared.js';
 import { CONTENT_FIELDS, confirmTokenSchema } from './curation-fields.js';
 import { toolText } from '../tool-text.js';
@@ -175,6 +179,7 @@ async function handleSuggest(params: Record<string, unknown>, route: WriteRoute)
   const drafts: SuggestionDraft[] = [];
   const desired: Record<string, string[]> = {};
   const reasons: string[] = [];
+  const candidates: FieldCandidates[] = [];
 
   for (const entry of raw) {
     const property = CONTENT_FIELDS[entry.field];
@@ -185,6 +190,7 @@ async function handleSuggest(params: Record<string, unknown>, route: WriteRoute)
     const checked = validateField(property, entry.value);
     if (!checked.ok) {
       reasons.push(checked.reason);
+      candidates.push(...candidatesOf(entry.field, checked.refused));
       continue;
     }
     // The normalised value is stored, not the raw label: it is what would be
@@ -199,10 +205,10 @@ async function handleSuggest(params: Record<string, unknown>, route: WriteRoute)
       ...(entry.confidence !== undefined ? { confidence: entry.confidence } : {}),
     });
   }
-  if (reasons.length > 0) return rejectionReply(reasons);
+  if (reasons.length > 0) return rejectionReply(reasons, candidatesField(candidates));
 
   const node = await getNodeMetadata(nodeId);
-  if (!node) return errorText(`Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
+  if (!node) return errorText('not_found', `Der Datensatz „${sanitizeText(nodeId)}“ wurde nicht gefunden oder ist nicht lesbar.`);
   const before = node.properties ?? {};
 
   const planned = buildChangeSet(nodeId, 'content', before, desired);
@@ -211,7 +217,7 @@ async function handleSuggest(params: Record<string, unknown>, route: WriteRoute)
   const open = new Set(planned.changes.map(c => c.property));
   const kept = drafts.filter(d => open.has(d.propertyId));
   if (kept.length === 0) {
-    return errorText('Die vorgeschlagenen Werte stehen bereits so im Datensatz — es gibt nichts vorzuschlagen.');
+    return errorText('nothing_to_do', 'Die vorgeschlagenen Werte stehen bereits so im Datensatz — es gibt nichts vorzuschlagen.');
   }
 
   // The rationales go INTO the action, which is what puts them in the preview
@@ -244,7 +250,7 @@ async function handleSuggest(params: Record<string, unknown>, route: WriteRoute)
   }
 
   const result = await createSuggestions(nodeId, kept);
-  if (!result.ok) return errorText(`Die Vorschläge konnten nicht gespeichert werden: ${result.detail}`);
+  if (!result.ok) return writeFailedText(`Die Vorschläge konnten nicht gespeichert werden: ${result.detail}`, result.detail);
 
   return plainText([
     'Als Vorschlag hinterlegt (Status: offen) — der Datensatz ist unverändert:',

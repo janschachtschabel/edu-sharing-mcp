@@ -4,6 +4,7 @@
  * browse_collection_tree (sub-collections with optional content counts).
  */
 
+import { logTerm } from '../../server/log-privacy.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -20,9 +21,10 @@ import { buildCollectionTree } from '../../services/collection-traversal.js';
 import { resolveVocab } from '../../vocabs/vocabs.js';
 import { log } from '../../server/logger.js';
 import { mapPool } from '../../server/concurrency.js';
-import { toolError } from '../shared.js';
+import { codedErrorResult, toolError } from '../shared.js';
 import { registerMcpTool } from '../../apps/register.js';
-import { browseTreeSchema, subjectPortalListSchema } from '../../apps/outputSchemas.js';
+import { browseTreeSchema, subjectPortalListSchema, withResolvedCollection } from '../../apps/outputSchemas.js';
+import { collectionArgSchema, withCollectionByName } from './collection-arg.js';
 import { toolText } from '../tool-text.js';
 
 /**
@@ -170,7 +172,7 @@ export function registerBrowseTools(server: McpServer, browseWidgetUri?: string)
           structuredContent: { total: formatted.length, results: formatted },
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Fachportale', err);
+        return toolError('Fehler beim Abruf der Fachportale', err, { json: params.outputFormat === 'json' });
       }
     },
   });
@@ -182,7 +184,7 @@ export function registerBrowseTools(server: McpServer, browseWidgetUri?: string)
     // The browse widget calls this tool from inside the iframe for drill-down.
     widgetAccessible: true,
     description: toolText('browse_collection_tree.description'),
-    inputSchema: {
+    ...collectionArgSchema({
       nodeId: z.string().optional().describe(toolText('browse_collection_tree.param.nodeId')),
       subject: z.string().optional().describe(toolText('browse_collection_tree.param.subject')),
       depth: z.number().int().min(1).max(2).optional().default(1).describe(
@@ -196,10 +198,12 @@ export function registerBrowseTools(server: McpServer, browseWidgetUri?: string)
       ),
       maxResults: z.number().int().min(1).max(100).optional().default(50),
       outputFormat: z.enum(['markdown', 'json']).optional().default('markdown'),
-    },
-    outputSchema: browseTreeSchema,
+    }, 'discipline'),
+    outputSchema: withResolvedCollection(browseTreeSchema),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({
+      idParam: 'nodeId', disciplineParam: 'discipline', disciplineFallback: params => params.subject,
+    }, async (params) => {
       const depth = params.depth ?? 1;
 
       try {
@@ -218,12 +222,10 @@ export function registerBrowseTools(server: McpServer, browseWidgetUri?: string)
               .map(p => oneLine(formatNode(p).title))
               .filter(Boolean)
               .join(', ');
-            log.warn('no subject portal matched', { subject: params.subject });
-            return {
-              content: [{ type: 'text' as const, text:
-                `Kein Fachportal für "${oneLine(params.subject)}" gefunden. Verfügbar: ${available}.` }],
-              isError: true,
-            };
+            log.warn('no subject portal matched', { subject: logTerm(params.subject) });
+            return codedErrorResult('not_found',
+              `Kein Fachportal für "${oneLine(params.subject)}" gefunden. Verfügbar: ${available}.`,
+              { field: 'subject' }, { json: params.outputFormat === 'json' });
           }
           parentId = hit.ref.id;
         }
@@ -312,8 +314,8 @@ export function registerBrowseTools(server: McpServer, browseWidgetUri?: string)
           structuredContent: payload,
         };
       } catch (err) {
-        return toolError('Fehler beim Sub-Sammlungs-Abruf', err);
+        return toolError('Fehler beim Sub-Sammlungs-Abruf', err, { json: params.outputFormat === 'json' });
       }
-    },
+    }),
   });
 }

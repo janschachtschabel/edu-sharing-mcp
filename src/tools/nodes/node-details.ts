@@ -9,7 +9,6 @@ import { z } from 'zod';
 
 import {
   buildRenderUrl,
-  getNodeMetadata,
   getNodeTextContent,
   readNodeMetadata,
   readNodeTextContent,
@@ -25,10 +24,12 @@ import { registerMcpTool } from '../../apps/register.js';
 import { capText } from '../../text/text-cap.js';
 import { nodeListSchema } from '../../apps/outputSchemas.js';
 import { nodeLookupMiss, subjectRegistryText, toolError } from '../shared.js';
+import { failureFields, statusFailureCode, type MissingPart } from '../../services/failure-code.js';
 import { mapPool } from '../../server/concurrency.js';
+import { readCollectionText } from '../../services/compendium.js';
 import { toolText } from '../tool-text.js';
 import { profileParams } from '../profile-params.js';
-import { PROFILE, collectionTextOf, dimension, type Dimension, type Profile } from '../../profile/profile.js';
+import { PROFILE, dimension, type Dimension, type Profile } from '../../profile/profile.js';
 
 /** The stored values of a dimension, from the property the profile names. */
 function rawValues(props: Record<string, string[]>, name: Dimension): string[] {
@@ -134,9 +135,15 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
           // state instead of the host failing on a missing structuredContent.
           // WHY the status matters here: 401/403/5xx all produced "not found",
           // which tells a teacher a non-public material does not exist.
+          // In JSON mode the first text block must parse, so it carries the same
+          // object the structured part does; the prose sentence is markdown only.
+          const structuredMiss = { total: 0, count: 0, results: [], missing: [{ part: 'node', code: statusFailureCode(status) }] };
           return {
-            content: [{ type: 'text' as const, text: nodeLookupMiss(params.nodeId, status) }],
-            structuredContent: { total: 0, count: 0, results: [] },
+            content: [{
+              type: 'text' as const,
+              text: params.outputFormat === 'json' ? JSON.stringify(structuredMiss) : nodeLookupMiss(params.nodeId, status),
+            }],
+            structuredContent: structuredMiss,
           };
         }
 
@@ -148,8 +155,6 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
         // for a material — `ensureRegistries` skips anything that is not a
         // collection.
         await ensureRegistries([formatted]);
-        // One node is a list of one — the shape the results widget renders.
-        const structuredContent = { total: 1, count: 1, results: [formatted] };
 
         // Extras that don't fit into FormattedNode. The text read reports its
         // status: "nothing stored" and "we could not read it" are different
@@ -172,6 +177,17 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
         const access = params.includeAccessInfo ? accessInfo(props) : {};
         const quality = params.includeQualityInfo ? qualityInfo(props) : {};
 
+        // The enrichments that were asked for and did not come back, coded —
+        // the prose sentences below say the same for a reader.
+        const missing: MissingPart[] = [
+          ...(params.includeParents && parentOutcome.status === 'unknown'
+            ? [{ part: 'parents', ...failureFields(new Error(parentOutcome.detail)) }] : []),
+          ...(params.includeTextContent && !fullText && !storedTextAnswered(textRead)
+            ? [{ part: 'textContent', code: statusFailureCode(textRead.status === 200 ? 0 : textRead.status) }] : []),
+        ];
+        // One node is a list of one — the shape the results widget renders.
+        const structuredContent = { total: 1, count: 1, results: [formatted], ...(missing.length ? { missing } : {}) };
+
         // ── JSON output ───────────────────────────────────────────────────
         if (params.outputFormat === 'json') {
           const payload: Record<string, unknown> = {
@@ -193,6 +209,7 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
                 : `Der Volltext konnte nicht gelesen werden (HTTP ${textRead.status}).`;
             }
           }
+          if (missing.length) payload['missing'] = missing;
           if (params.includeAccessInfo) payload['accessInfo'] = access;
           if (params.includeQualityInfo) payload['qualityInfo'] = quality;
           if (params.includeRaw) {
@@ -224,12 +241,17 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
           const d = formatted.description;
           lines.push(`Beschreibung: ${d.slice(0, DESCRIPTION_PREVIEW_CAP)}${d.length > DESCRIPTION_PREVIEW_CAP ? '…' : ''}`);
         }
-        // From props, not from FormattedNode: formatNode carries only the
-        // hasCompendium signal since 2026-08-20, and this detail view already
-        // holds the full property bag — the capped preview stays what it was.
-        const comp = collectionTextOf(props);
-        if (comp) {
-          lines.push(`Kompendium: ${comp.slice(0, COMPENDIUM_PREVIEW_CAP)}${comp.length > COMPENDIUM_PREVIEW_CAP ? '…' : ''}`);
+        // Through the one reader, not from FormattedNode (which carries only
+        // the `hasCompendium` signal): a collection's text may sit in a store
+        // the property bag does not hold. Only a collection is asked — a
+        // material has no such text and must not pay a request for it.
+        if (formatted.nodeType === 'collection') {
+          const read = await readCollectionText(formatted.originalId ?? params.nodeId, props);
+          if (!read.ok) lines.push('Kompendium: konnte nicht gelesen werden — get_collection_text versucht es erneut.');
+          else if (read.text) {
+            const comp = read.text;
+            lines.push(`Kompendium: ${comp.slice(0, COMPENDIUM_PREVIEW_CAP)}${comp.length > COMPENDIUM_PREVIEW_CAP ? '…' : ''}`);
+          }
         }
         if (formatted.keywords.length) lines.push(`Schlagworte: ${formatted.keywords.join(', ')}`);
         if (formatted.disciplines.length) lines.push(`Fach: ${formatted.disciplines.join(', ')}`);
@@ -316,7 +338,7 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
 
         return { content: [{ type: 'text' as const, text: out.join('\n') }], structuredContent };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Node-Details', err);
+        return toolError('Fehler beim Abruf der Node-Details', err, { json: params.outputFormat === 'json' });
       }
     },
   });
@@ -346,15 +368,18 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
         const ids = Array.from(new Set(params.nodeIds.filter(Boolean)));
         // Bounded concurrency (not raw Promise.allSettled) so a 50-id batch does
         // not open 50 simultaneous upstream sockets. mapPool nulls a failed slot.
-        const metas = await mapPool(ids, 10, (id) => getNodeMetadata(id));
+        const metas = await mapPool(ids, 10, (id) => readNodeMetadata(id));
         const results: Record<string, Record<string, unknown>> = {};
         const failed: string[] = [];
+        // `failed` names the ids; `missing` says why for each, so "not there"
+        // and "not readable right now" stay apart.
+        const missing: MissingPart[] = [];
         const resolvedIds: string[] = [];
         // Kept so the parent lookup can pick the right endpoint per node kind
         // without loading each node a second time.
         const loaded = new Map<string, EduNode>();
         ids.forEach((id, i) => {
-          const node = metas[i];
+          const node = metas[i]?.node;
           if (node) {
             results[id] = { ...formatNode(node) };
             // Here rather than in the enrichment block below: those cost an
@@ -366,6 +391,7 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
             loaded.set(id, node);
           } else {
             failed.push(id);
+            missing.push({ part: id, code: statusFailureCode(metas[i]?.status) });
           }
         });
 
@@ -403,6 +429,7 @@ export function registerNodeDetailTools(server: McpServer, searchResultsWidgetUr
               requested: ids.length,
               resolved: Object.keys(results).length,
               failed,
+              ...(missing.length ? { missing } : {}),
               ...(textSkipped.length ? { textContentSkipped: textSkipped } : {}),
               results,
             }),

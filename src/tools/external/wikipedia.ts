@@ -95,7 +95,7 @@ export function registerWikipediaTool(server: McpServer): void {
         lines.push(body, '', `[Wikipedia](${summary.url})`);
         return { content: [{ type: 'text' as const, text: lines.join('\n') }] };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Wikipedia-Zusammenfassung', err);
+        return toolError('Fehler beim Abruf der Wikipedia-Zusammenfassung', err, { json: params.outputFormat === 'json' });
       }
     },
   );

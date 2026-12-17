@@ -75,21 +75,31 @@ test('the topic variant survives the variant cap', () => {
 
 test('the exact-phrase variants are kept — nothing is taken away', () => {
   // The topic variant ADDS coverage. A record that matches the full phrasing
-  // must still rank first, which is what the higher `full`/`title` weight does.
+  // must still rank first, which is what the higher `full` weight does.
   const variants = expandQuery('Erklärvideo Photosynthese');
   assert.equal(variants[0]!.label, 'full:"Erklärvideo Photosynthese"');
-  assert.ok(variants.some(v => v.label.startsWith('title:')));
 });
 
-test('the topic variant takes the last slot from the synonym variant — knowingly', () => {
-  // Pinned because it is the surprising part, and because the obvious "fix"
-  // (raising MAX_VARIANTS) would cost every search another upstream call.
-  // The dropped variant could not have worked: synonyms are expanded from the
+test('no variant searches cclom:title — ngsearch refuses it as a criterion', () => {
+  // Measured 2026-12-14 on the local stock backend, staging (WLO) and 12.0:
+  // `cclom:title` as an ngsearch criterion answers HTTP 400 on every instance,
+  // so a title variant only costs a request and marks every search incomplete.
+  // The full-text variant already matches titles.
+  for (const q of ['Optik', 'Erklärvideo Photosynthese', 'Arbeitsblatt zu KI']) {
+    for (const v of expandQuery(q)) {
+      assert.ok(!v.criteria.some(c => c.property === 'cclom:title'), `${q}: ${v.label}`);
+    }
+  }
+});
+
+test('with framing words the synonym variant is left out — knowingly', () => {
+  // Pinned because it is the surprising part. The dropped variant could not
+  // have worked: synonyms are expanded from the
   // WHOLE query, so it would have read `syn:"arbeitsblatt zu künstliche
   // intelligenz"` — still carrying the framing noun that empties the result.
   const withFraming = labels('Arbeitsblatt zu KI');
   assert.ok(withFraming.some(l => l.startsWith('topic:')));
-  assert.ok(!withFraming.some(l => l.startsWith('syn:')), 'crowded out, and it was dead anyway');
+  assert.ok(!withFraming.some(l => l.startsWith('syn:')), 'left out: it would carry the framing words and match nothing');
 
   // Without framing there is nothing to crowd it out with, so KI still expands.
   assert.ok(labels('KI').some(l => l.startsWith('syn:')), 'the synonym path itself is intact');

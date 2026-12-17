@@ -17,6 +17,7 @@
  * so its shape decides what "the same change" means.
  */
 
+import { collectionTitleFromProperties, titleFromProperties } from '../../nodes/node-match.js';
 import { flattenText } from '../../text/text-sanitize.js';
 import { cutAtWordBoundary } from '../../text/text-cap.js';
 import { WRITABLE_FIELDS, type FieldRoute } from './fields.js';
@@ -24,7 +25,7 @@ import { labelFromUri, type VocabKey } from '../../vocabs/vocabs.js';
 import { scaleLabel } from '../../vocabs/vocabs-quality-scale.js';
 import { qualityAspects, writableVocabularies } from '../../profile/profile.js';
 
-export type ChangeKind = 'content' | 'collection' | 'compendium' | 'topic-page';
+export type ChangeKind = 'content' | 'collection' | 'compendium' | 'topic-page' | 'flow';
 
 export interface FieldChange {
   property: string;
@@ -33,6 +34,14 @@ export interface FieldChange {
   before: string[] | null;
   after: string[] | null;
   route: FieldRoute;
+  /**
+   * Set when the caller's values were ADDED to what the field held (keywords
+   * always; subject, level and target group through their `add…` parameter).
+   * `after` is the whole list either way — that is what is sent and read back.
+   * The mode decides how the preview words the change, and it is in the
+   * fingerprint: an approval to add is not an approval to replace.
+   */
+  mode?: 'add';
 }
 
 export interface ChangeSet {
@@ -56,14 +65,32 @@ export interface ChangeSet {
    */
   redirectedFrom?: string;
   /**
+   * What the node IS, when the tool knows — then the preview opens with
+   * "<what>: „title“ (id)", so nobody confirms a field list without seeing
+   * WHICH record it belongs to. Title and id are in the fingerprint either way.
+   */
+  named?: 'Datensatz' | 'Sammlung';
+  /**
    * A mutation that changes no field but still needs confirming — submitting a
    * record for review, adding it to a collection. One German sentence, rendered
    * as the first line of the preview and part of what the token is bound to.
    */
   action?: string;
+  /**
+   * The collection the record is filed in as part of the SAME confirmation. In
+   * the fingerprint, so an approval for one step cannot also authorise a filing
+   * nobody saw — the same rule `redirectedFrom` follows.
+   */
+  addTo?: { nodeId: string; title: string };
+  /**
+   * One line per node when a single confirmation covers several — what happens
+   * to each, rendered under `action` and part of what the token is bound to,
+   * so the approval names every node it reaches.
+   */
+  items?: string[];
 }
 
-/** Properties whose new values are added to what is there, not put in its place. */
+/** Properties whose new values are ALWAYS added to what is there, not put in its place. */
 const MERGED_PROPERTIES = new Set(['cclom:general_keyword']);
 
 function sameValues(a: string[], b: string[]): boolean {
@@ -87,6 +114,12 @@ function merge(before: string[], added: string[]): string[] {
   return out;
 }
 
+/** What a merged change brings: the values of `after` the field did not hold. */
+export function addedValues(c: Pick<FieldChange, 'before' | 'after'>): string[] {
+  const existing = new Set((c.before ?? []).map(v => v.toLowerCase()));
+  return (c.after ?? []).filter(v => !existing.has(v.toLowerCase()));
+}
+
 /**
  * Build the diff between a node's current properties and the desired values.
  *
@@ -98,7 +131,14 @@ export function buildChangeSet(
   kind: ChangeKind,
   before: Record<string, string[]>,
   desired: Record<string, string[]>,
-  opts: { destructive?: boolean; action?: string; redirectedFrom?: string } = {},
+  opts: {
+    destructive?: boolean; action?: string; redirectedFrom?: string;
+    addTo?: { nodeId: string; title: string }; items?: string[];
+    /** Properties of `desired` whose values are added to the stored ones instead of replacing them. */
+    added?: readonly string[];
+    /** The node the tool READ: names it in the preview's first line, by the title of its own kind. */
+    subject?: { collection: boolean; title: string };
+  } = {},
 ): ChangeSet {
   const changes: FieldChange[] = [];
 
@@ -106,7 +146,8 @@ export function buildChangeSet(
     const spec = WRITABLE_FIELDS[property];
     if (!spec) continue; // unknown properties were already rejected upstream
     const current = before[property] ?? [];
-    const after = MERGED_PROPERTIES.has(property) ? merge(current, values) : values;
+    const adds = MERGED_PROPERTIES.has(property) || opts.added?.includes(property) === true;
+    const after = adds ? merge(current, values) : values;
     if (sameValues(current, after)) continue;
     changes.push({
       property,
@@ -114,6 +155,7 @@ export function buildChangeSet(
       before: current.length > 0 ? current : null,
       after,
       route: spec.route,
+      ...(adds ? { mode: 'add' as const } : {}),
     });
   }
 
@@ -122,9 +164,14 @@ export function buildChangeSet(
     kind,
     changes,
     destructive: opts.destructive === true,
-    title: before['cclom:title']?.[0] ?? before['cm:name']?.[0] ?? '',
+    // By KIND: a collection is named by the title its own endpoint writes.
+    title: opts.subject ? opts.subject.title
+      : kind === 'content' ? titleFromProperties(before) : collectionTitleFromProperties(before),
+    ...(opts.subject ? { named: opts.subject.collection ? 'Sammlung' as const : 'Datensatz' as const } : {}),
     ...(opts.action ? { action: opts.action } : {}),
     ...(opts.redirectedFrom ? { redirectedFrom: opts.redirectedFrom } : {}),
+    ...(opts.addTo ? { addTo: opts.addTo } : {}),
+    ...(opts.items?.length ? { items: opts.items } : {}),
   };
 }
 
@@ -190,7 +237,7 @@ const PREVIEW_VOCAB: Record<string, VocabKey> = {
  * A value no table names is shown exactly as it is. Nothing is invented, and
  * the free-text fields (title, description) never enter either lookup.
  */
-function displayValue(property: string, value: string): string {
+export function displayValue(property: string, value: string): string {
   const scale = scaleLabel(property, value);
   if (scale) return scale;
   const vocab = PREVIEW_VOCAB[property];
@@ -230,6 +277,11 @@ export function renderChangeSet(cs: ChangeSet): string {
     );
   }
 
+  // Only over something to confirm: "Keine Änderung" stays the whole answer when there is none.
+  if (cs.named && !cs.destructive && hasSomethingToConfirm(cs)) {
+    lines.push(`${cs.named}: ${cs.title ? `„${previewValue(cs.title)}“` : '(ohne Titel)'} (${flattenText(cs.nodeId)})`);
+  }
+
   // Flattened, not capped. The action is a whole sentence built from parts that
   // were sanitized individually (a title via `recordTitle`, a suggestion id via
   // `sanitizeText`); capping it again spends the 120-character budget on the
@@ -237,8 +289,13 @@ export function renderChangeSet(cs: ChangeSet): string {
   // decline preview — which has no field changes and is therefore ONLY this line
   // — lost both the nodeId and the clause saying the record stays untouched.
   if (cs.action) lines.push(flattenText(cs.action));
+  // Each line flattened on its own: a newline inside one (a title) must not
+  // open a line that reads like another node's verdict.
+  for (const item of cs.items ?? []) lines.push(`- ${flattenText(item)}`);
 
-  if (cs.destructive) {
+  // A deletion covering several nodes names each in `items`; the single
+  // "Löscht:" line would name a node that does not exist.
+  if (cs.destructive && !cs.items) {
     // The title is WHAT is being deleted, so a silent cut here is the worst
     // place for one: the reader would confirm the removal of a record they
     // cannot fully name.
@@ -247,10 +304,15 @@ export function renderChangeSet(cs: ChangeSet): string {
   }
 
   for (const c of cs.changes) {
-    if (MERGED_PROPERTIES.has(c.property)) {
-      const existing = new Set((c.before ?? []).map(v => v.toLowerCase()));
-      const added = (c.after ?? []).filter(v => !existing.has(v.toLowerCase()));
-      lines.push(`${c.label}: + ${previewValue(added.map(v => displayValue(c.property, v)).join(', '))}`);
+    if (c.mode === 'add' && MERGED_PROPERTIES.has(c.property)) {
+      // Keywords: free text that is only ever added.
+      lines.push(`${c.label}: + ${previewValue(addedValues(c).map(v => displayValue(c.property, v)).join(', '))}`);
+      continue;
+    }
+    if (c.mode === 'add') {
+      // The WHOLE list is sent, so what the field holds is part of what is
+      // approved — the addition alone would hide everything that is written again.
+      lines.push(`${c.label}: ${renderValues(c.property, c.before)} + ${renderValues(c.property, addedValues(c))}`);
       continue;
     }
     lines.push(`${c.label}: ${renderValues(c.property, c.before)} → ${renderValues(c.property, c.after)}`);

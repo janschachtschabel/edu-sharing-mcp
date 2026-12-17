@@ -29,7 +29,8 @@ import {
   findCollectionsByTreeTraversal,
 } from '../../services/collection-traversal.js';
 import { registerMcpTool } from '../../apps/register.js';
-import { nodeListSchema } from '../../apps/outputSchemas.js';
+import { nodeListSchema, withResolvedCollection } from '../../apps/outputSchemas.js';
+import { collectionArgSchema, withCollectionByName } from './collection-arg.js';
 import { nodeMatchesCriteria } from '../../nodes/node-match.js';
 import { toolText } from '../tool-text.js';
 import { contentTypeExamples, dimensionLabel, filterableAmong, profileParams } from '../profile-params.js';
@@ -121,7 +122,7 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
         const listed = renderToText(formatted, total, { registryHint: false });
         const text = (params.outputFormat ?? 'markdown') === 'json'
           ? renderToJson(formatted, total)
-          : (listed ? [listed, ...registryHintFor(unchecked).map(oneLine)].join('\n\n') : emptyMsg);
+          : (formatted.length ? [listed, ...registryHintFor(unchecked).map(oneLine)].join('\n\n') : emptyMsg);
         const baseCriteria: LabeledCriterion[] = params.query?.trim()
           ? [{ property: 'ngsearchword', values: [params.query] }]
           : [];
@@ -176,16 +177,12 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
 
         const matches = await findCollectionsByTreeTraversal(level1.nodes, query);
 
-        if (matches.length === 0) {
-          const text = `Keine Sammlungen gefunden für "${query}". Versuche einen übergeordneten Begriff (z.B. "Mathematik" statt "Bruchrechnung") oder frag nach verfügbaren Sammlungen ohne Suchbegriff.`;
-          const content = [{ type: 'text' as const, text }];
-          if (unresolvedHint) content.push({ type: 'text' as const, text: unresolvedHint });
-          return { content, structuredContent: { total: 0, count: 0, results: [] } };
-        }
-
-        return await renderOut(matches, 'collection_tree_traversal');
+        // An empty match goes through renderOut too, so a JSON caller gets the
+        // same JSON shape as for a hit and markdown gets the advice sentence.
+        return await renderOut(matches, 'collection_tree_traversal',
+          `Keine Sammlungen gefunden für "${query}". Versuche einen übergeordneten Begriff (z.B. "Mathematik" statt "Bruchrechnung") oder frag nach verfügbaren Sammlungen ohne Suchbegriff.`);
       } catch (err) {
-        return toolError('Fehler bei der Sammlungssuche', err);
+        return toolError('Fehler bei der Sammlungssuche', err, { json: params.outputFormat === 'json' });
       }
     },
   });
@@ -195,11 +192,11 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
     title: toolText('get_collection_contents.title'),
     widgetUri: searchResultsWidgetUri,
     description: toolText('get_collection_contents.description'),
-    ...profileParams({
+    ...collectionArgSchema({
       skillContext: z.string().max(120).optional().describe(
         toolText('get_collection_contents.param.skillContext')
       ),
-      nodeId: z.string().describe(toolText('get_collection_contents.param.nodeId')),
+      nodeId: z.string().optional().describe(toolText('get_collection_contents.param.nodeId')),
       query: z.string().optional().describe(
         toolText('get_collection_contents.param.query')
       ),
@@ -219,10 +216,10 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
         toolText('get_collection_contents.param.excludeNodeIds')
       ),
       outputFormat: z.enum(['markdown', 'json']).optional().default('markdown'),
-    }),
-    outputSchema: nodeListSchema,
+    }, 'discipline'),
+    outputSchema: withResolvedCollection(nodeListSchema),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({ idParam: 'nodeId', disciplineParam: 'discipline', requireCollection: true }, async (params) => {
       const filter = (params.contentFilter ?? 'files') as 'files' | 'folders' | 'both';
       const maxResults = params.maxResults ?? 20;
       const skipCount = params.skipCount ?? 0;
@@ -286,9 +283,9 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
           structuredContent: { total: totalHits, count: allNodes.length, results: allNodes },
         };
       } catch (err) {
-        return toolError('Fehler beim Abruf der Sammlungsinhalte', err);
+        return toolError('Fehler beim Abruf der Sammlungsinhalte', err, { json: params.outputFormat === 'json' });
       }
-    },
+    }),
   });
 
   registerMcpTool(server, {
@@ -296,11 +293,11 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
     title: toolText('search_within_collection.title'),
     widgetUri: searchResultsWidgetUri,
     description: toolText('search_within_collection.description', { filterClause: withinCollectionFilterClause() }),
-    ...profileParams({
+    ...collectionArgSchema({
       skillContext: z.string().max(120).optional().describe(
         toolText('search_within_collection.param.skillContext')
       ),
-      nodeId: z.string().describe(toolText('search_within_collection.param.nodeId')),
+      nodeId: z.string().optional().describe(toolText('search_within_collection.param.nodeId')),
       query: z.string().optional().default('').describe(toolText('search_within_collection.param.query')),
       educationalContext: z.string().optional().describe(toolText('search_within_collection.param.educationalContext')),
       discipline: z.string().optional().describe(toolText('search_within_collection.param.discipline')),
@@ -311,10 +308,10 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
       maxResults: z.number().int().min(1).max(50).optional().default(10).describe(toolText('search_within_collection.param.maxResults')),
       skipCount: z.number().int().min(0).optional().default(0).describe(toolText('search_within_collection.param.skipCount')),
       outputFormat: z.enum(['markdown', 'json']).optional().default('markdown'),
-    }),
-    outputSchema: nodeListSchema,
+    }, 'collectionDiscipline'),
+    outputSchema: withResolvedCollection(nodeListSchema),
     annotations: { readOnlyHint: true },
-    handler: async (params) => {
+    handler: withCollectionByName({ idParam: 'nodeId', disciplineParam: 'collectionDiscipline', requireCollection: true }, async (params) => {
       try {
         const res = await searchWithinCollection({
           nodeId: params.nodeId,
@@ -398,8 +395,8 @@ export function registerCollectionTools(server: McpServer, searchResultsWidgetUr
           structuredContent: { total: res.pagination.total, count: res.results.length, results: res.results },
         };
       } catch (err) {
-        return toolError('Fehler bei der Suche in der Sammlung', err);
+        return toolError('Fehler bei der Suche in der Sammlung', err, { json: params.outputFormat === 'json' });
       }
-    },
+    }),
   });
 }

@@ -24,11 +24,14 @@ import { repoFetch, HEADERS } from '../../repo/repo-fetch.js';
 import { readJson } from '../../repo/read-json.js';
 import { log } from '../../server/logger.js';
 import { sanitizeText } from '../../text/text-sanitize.js';
-import { getNodeMetadata, getCollectionContents } from '../../repo/repo-node.js';
+import { ORDER_POSITION_PROPERTY, getNodeMetadata, getCollectionContents } from '../../repo/repo-node.js';
+import { titleFromProperties } from '../../nodes/node-match.js';
 import { getNodeCollections } from '../node-collections.js';
 import { failureDetail, updateNodeMetadata } from './nodes.js';
+import { WRITABLE_FIELDS } from './fields.js';
 import { confirmDeleted, type MutationOutcome } from './verify.js';
 import { toRepositoryPath, type PreparedRequest, type PrepareOutcome } from './prepared-request.js';
+import { LISTING_PAGE, readWholeListing } from './collection-children.js';
 
 /** Where a top-level collection is created. Sub-collections name their parent. */
 const ROOT = '-root-';
@@ -37,6 +40,12 @@ const ROOT = '-root-';
 export interface CollectionFields {
   title: string;
   description?: string;
+  /**
+   * More fields of the collection, by property — written through the node
+   * route beside the description and read back with it. The collection endpoint
+   * itself accepts neither (see `writeDescription`).
+   */
+  extra?: Record<string, string[]>;
 }
 
 export type CreateCollectionOutcome =
@@ -49,7 +58,8 @@ export type CreateCollectionOutcome =
        */
       check: MutationOutcome;
     }
-  | { status: 'failed'; detail: string };
+  /** `httpStatus` where the repository refused: a 4xx wrote nothing, a 5xx is no proof of that. */
+  | { status: 'failed'; detail: string; httpStatus?: number };
 
 function collectionPath(collection: string, suffix = ''): string {
   return `${BASE_URL}/collection/v1/collections/-home-/${encodeURIComponent(collection)}${suffix}`;
@@ -121,6 +131,16 @@ export function scopeForNewCollection(parentScope: string | undefined | null): s
 }
 
 /**
+ * The scope a new child of `parent` (null = top level) is created with. An
+ * unreadable parent falls back to private, as the repository's frontend does
+ * for a parent without a scope.
+ */
+export async function newCollectionScope(parent: string | null): Promise<string> {
+  const parentData = parent ? await readCollectionData(parent) : null;
+  return scopeForNewCollection(parentData?.scope);
+}
+
+/**
  * Read a collection's DTO `collection` object. Null when the collection could
  * not be read or the body carried none.
  */
@@ -138,11 +158,17 @@ async function readCollectionData(collection: string): Promise<CollectionData | 
  * 200 — one more instance of the silent drop this whole pipeline exists for.
  * The node metadata endpoint stores it.
  */
-async function writeDescription(collection: string, description: string | undefined): Promise<string | null> {
-  if (!description) return null;
-  const { statuses } = await updateNodeMetadata(collection, { 'cm:description': [description] }, { commit: false });
-  const failed = statuses.find(s => !s.ok);
-  return failed ? (failed.detail ?? 'unbekannter Fehler') : null;
+async function writeDescription(collection: string, fields: CollectionFields): Promise<string | null> {
+  const desired: Record<string, string[]> = {
+    ...(fields.description ? { 'cm:description': [fields.description] } : {}),
+    ...(fields.extra ?? {}),
+  };
+  if (Object.keys(desired).length === 0) return null;
+  const { statuses } = await updateNodeMetadata(collection, desired, { commit: false });
+  const failed = statuses.filter(s => !s.ok);
+  return failed.length
+    ? failed.map(s => `${s.property === 'cm:description' ? 'Beschreibung' : (WRITABLE_FIELDS[s.property]?.label ?? s.property)}: ${s.detail ?? 'unbekannter Fehler'}`).join('; ')
+    : null;
 }
 
 /**
@@ -160,6 +186,22 @@ async function confirmCollection(collection: string, fields: CollectionFields): 
       detail: `Die Sammlung „${collection}“ war zur Kontrolle nicht lesbar.`,
     };
   }
+  const missing = collectionMismatch(node, fields);
+  if (missing.length === 0) return { status: 'ok' };
+  return { status: 'not_visible', detail: `Nicht im Datensatz angekommen: ${missing.join(', ')}.` };
+}
+
+/**
+ * What a collection as read lacks of what was asked for — labels, empty when it
+ * landed in full. The one rule of "landed" for a single read-back and for the
+ * tree read-back alike. `scope` is compared only when the caller states one:
+ * a metadata read carries no `collection` object, a tree read does.
+ */
+export function collectionMismatch(
+  node: { properties?: Record<string, string[]>; collection?: { scope?: string | null } },
+  fields: CollectionFields,
+  scope?: string,
+): string[] {
   const missing: string[] = [];
   const storedTitle = node.properties?.['cm:title']?.[0]?.trim() ?? '';
   if (storedTitle !== fields.title.trim()) {
@@ -169,8 +211,16 @@ async function confirmCollection(collection: string, fields: CollectionFields): 
     const storedDescription = node.properties?.['cm:description']?.[0]?.trim() ?? '';
     if (storedDescription !== fields.description.trim()) missing.push('Beschreibung');
   }
-  if (missing.length === 0) return { status: 'ok' };
-  return { status: 'not_visible', detail: `Nicht im Datensatz angekommen: ${missing.join(', ')}.` };
+  for (const [property, values] of Object.entries(fields.extra ?? {})) {
+    const stored = new Set(node.properties?.[property] ?? []);
+    if (!values.every(v => stored.has(v))) missing.push(WRITABLE_FIELDS[property]?.label ?? property);
+  }
+  if (scope !== undefined) {
+    const stored = node.collection?.scope;
+    // `CUSTOM_PUBLIC` is what the repository derives for a `CUSTOM` collection readable by everyone.
+    if (storableScope(stored) !== storableScope(scope)) missing.push(`Sichtbarkeit (im Datensatz steht „${sanitizeText(stored ?? 'keine')}“)`);
+  }
+  return missing;
 }
 
 /**
@@ -181,12 +231,12 @@ async function confirmCollection(collection: string, fields: CollectionFields): 
  * drift between them.
  */
 async function finishCollection(collection: string, fields: CollectionFields): Promise<MutationOutcome> {
-  const failure = await writeDescription(collection, fields.description);
+  const failure = await writeDescription(collection, fields);
   const check = await confirmCollection(collection, fields);
   if (check.status === 'ok' || !failure) return check;
   // The read-back says something is missing and the description write already
   // said why — carrying the upstream reason spares a second round of guessing.
-  const detail = `${check.detail} Die Beschreibung wurde dabei abgelehnt: ${failure}`;
+  const detail = `${check.detail} Dabei abgelehnt — ${failure}`;
   return check.status === 'not_visible'
     ? { status: 'not_visible', detail }
     : { status: 'unverified', detail };
@@ -236,14 +286,13 @@ export async function createCollection(
   // A sub-collection stays in the scope of its parent; an unreadable parent
   // falls back to private, as the repository's frontend does for a parent
   // without a scope.
-  const parentData = parent ? await readCollectionData(parent) : null;
-  const data: CollectionData = { type: COLLECTION_TYPE, scope: scopeForNewCollection(parentData?.scope) };
+  const data: CollectionData = { type: COLLECTION_TYPE, scope: await newCollectionScope(parent) };
   const res = await repoFetch(collectionPath(parent ?? ROOT, '/children'), {
     method: 'POST',
     headers: HEADERS,
     body: collectionBody(fields, data),
   });
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
 
   // An unparseable body takes the same route as one carrying no id: the POST was
   // accepted, so something may exist — reporting a plain failure would invite a
@@ -262,7 +311,34 @@ export async function createCollection(
   // The collection exists either way; whatever did not land is reported beside
   // it, not turned into a failed create — that would suggest nothing exists and
   // invite a second collection.
-  return { status: 'created', nodeId, check: await finishCollection(nodeId, fields) };
+  let check: MutationOutcome;
+  try {
+    check = await finishCollection(nodeId, fields);
+  } catch (err) {
+    check = {
+      status: 'unverified',
+      detail: `Die Sammlung ist angelegt; Beschreibung und Rücklesen ließen sich nicht abschließen (${err instanceof Error ? err.message : String(err)}).`,
+    };
+  }
+  return { status: 'created', nodeId, check };
+}
+
+/**
+ * Finish a collection whose CREATE landed without its answer: write what
+ * travels beside the title and read everything back. For a caller that finds
+ * such a collection by title on its next call — `createCollection` never got to
+ * this part, and "existing" would hide that nothing of it was written. Never
+ * throws: what could not be checked is reported as exactly that.
+ */
+export async function completeCollection(collection: string, fields: CollectionFields): Promise<MutationOutcome> {
+  try {
+    return await finishCollection(collection, fields);
+  } catch (err) {
+    return {
+      status: 'unverified',
+      detail: `Beschreibung und Rücklesen ließen sich nicht abschließen (${err instanceof Error ? err.message : String(err)}).`,
+    };
+  }
 }
 
 /** Change a collection's title and description. */
@@ -292,7 +368,7 @@ export async function renameCollection(
     headers: HEADERS,
     body: collectionBody(fields, data, collection),
   });
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
   return await finishCollection(collection, fields);
 }
 
@@ -328,13 +404,10 @@ export async function addToCollection(collection: string, nodeId: string): Promi
     referencePath(collection, nodeId),
     { method: 'PUT', headers: { Accept: 'application/json' } },
   );
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
   log.info('content added to collection', { collection, nodeId });
   return await confirmReference(collection, nodeId, 'present');
 }
-
-/** One page of a collection's child listing. Large enough that one call usually suffices. */
-const REFERENCE_PAGE = 100;
 
 /**
  * How far into a collection the reference lookup will page before giving up.
@@ -343,7 +416,7 @@ const REFERENCE_PAGE = 100;
  */
 const REFERENCE_SCAN_MAX = 500;
 
-type ReferenceLookup =
+export type ReferenceLookup =
   /**
    * `direct`: the node in the collection is no reference but the RECORD itself,
    * filed there as an original. Measured on staging 2026-11-14:
@@ -374,12 +447,12 @@ type ReferenceLookup =
  * Accepts either id from the caller: search hands out originals, a collection
  * listing hands out references, and both reach a curator.
  */
-async function findReference(collection: string, nodeId: string): Promise<ReferenceLookup> {
+export async function findReference(collection: string, nodeId: string): Promise<ReferenceLookup> {
   let scanned = 0;
   for (;;) {
     let page;
     try {
-      page = await getCollectionContents(collection, 'files', REFERENCE_PAGE, scanned, ['ccm:original']);
+      page = await getCollectionContents(collection, 'files', LISTING_PAGE, scanned, ['ccm:original']);
     } catch (err) {
       return {
         status: 'unknown',
@@ -411,6 +484,48 @@ async function findReference(collection: string, nodeId: string): Promise<Refere
   }
 }
 
+/** One entry of a collection, by both ids a caller may hold. */
+export interface CollectionMember {
+  /** The node IN the collection — what `/order` and a removal take. */
+  referenceId: string;
+  /** The record it stands for: the original's id, or its own where an original is filed directly. */
+  materialId: string;
+  title: string;
+  /** An explicit position is set on it (`ORDER_POSITION_PROPERTY`). */
+  hasPosition: boolean;
+}
+
+/**
+ * A collection's contents, each with both of its ids — whole, or why not.
+ *
+ * The second place (beside {@link findReference}) that reads a reference's
+ * original: callers that remove and order contents ask here instead of reading
+ * `originalId` themselves. `stored` asks for the order the repository holds.
+ */
+export async function listMembers(
+  collection: string, opts: { max: number; stored?: boolean },
+): Promise<CollectionMember[] | 'unread' | 'too_many'> {
+  const props = ['ccm:original', 'cclom:title', 'cm:title', 'cm:name', ORDER_POSITION_PROPERTY];
+  const nodes = await readWholeListing(async (skip, size) => {
+    try {
+      return (await getCollectionContents(collection, 'files', size, skip, props, { stored: opts.stored === true })).nodes;
+    } catch { return null; }
+  }, LISTING_PAGE, opts.max);
+  if (typeof nodes === 'string') return nodes;
+  return nodes.flatMap((node) => {
+    const referenceId = node.ref?.id;
+    if (!referenceId) return [];
+    const original = node.originalId ?? node.properties?.['ccm:original']?.[0];
+    return [{
+      referenceId,
+      // The property points at the record ITSELF on an original — compared, not trusted.
+      materialId: original && original !== referenceId ? original : referenceId,
+      title: sanitizeText(titleFromProperties(node.properties) || node.name || node.title || referenceId),
+      hasPosition: node.properties?.[ORDER_POSITION_PROPERTY]?.[0] !== undefined,
+    }];
+  });
+}
+
 /**
  * Why a removal refuses a record filed directly in the collection — one
  * wording for the preview, the prepared request and the executing call.
@@ -426,7 +541,7 @@ export const IS_ORIGINAL = 'Dieses Material liegt nicht als Verweis, sondern als
  * answers to the same question about the same collection. Two wordings would
  * read as two different findings.
  */
-function noReference(found: { status: 'absent' } | { status: 'unknown'; detail: string }, nodeId: string): string {
+export function noReference(found: { status: 'absent' } | { status: 'unknown'; detail: string }, nodeId: string): string {
   return found.status === 'unknown'
     ? found.detail
     : `Das Material „${sanitizeText(nodeId)}“ ist nicht in dieser Sammlung enthalten — es wurde nichts geändert.`;
@@ -492,12 +607,21 @@ export async function removeFromCollection(collection: string, nodeId: string): 
   }
   if (found.direct) return { status: 'failed', detail: IS_ORIGINAL };
 
+  return await removeReference(collection, found.referenceId);
+}
+
+/**
+ * Delete ONE reference node from a collection and read back that it is gone.
+ * The second half of a removal, for callers that looked the reference up
+ * themselves.
+ */
+export async function removeReference(collection: string, referenceId: string): Promise<MutationOutcome> {
   const res = await repoFetch(
-    referencePath(collection, found.referenceId),
+    referencePath(collection, referenceId),
     { method: 'DELETE', headers: { Accept: 'application/json' } },
   );
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
-  log.info('content removed from collection', { collection, nodeId, referenceId: found.referenceId });
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
+  log.info('content removed from collection', { collection, referenceId });
 
   // Checked on the REFERENCE node, not through `/usage/v1` like the add above.
   // Measured against staging 2026-08-03: once a reference is deleted, the usage
@@ -507,7 +631,7 @@ export async function removeFromCollection(collection: string, nodeId: string): 
   // moment the material is filed again, so the failure is specific to the one
   // state this check exists to observe. Every successful removal would report
   // `unverified`. The reference's own 404 is the direct evidence anyway.
-  const gone = await confirmDeleted(found.referenceId);
+  const gone = await confirmDeleted(referenceId);
   if (gone.status === 'not_visible') {
     return { status: 'not_visible', detail: 'Das Material wird weiterhin als Teil der Sammlung geführt.' };
   }
@@ -525,7 +649,7 @@ export async function deleteCollection(collection: string): Promise<MutationOutc
     method: 'DELETE',
     headers: { Accept: 'application/json' },
   });
-  if (!res.ok) return { status: 'failed', detail: await failureDetail(res) };
+  if (!res.ok) return { status: 'failed', detail: await failureDetail(res), httpStatus: res.status };
   log.warn('collection deleted', { collection });
   return await confirmDeleted(collection);
 }

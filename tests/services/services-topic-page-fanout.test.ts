@@ -92,8 +92,9 @@ test('findTopicPagesByQuery: a failing keyword search does not discard the porta
     return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   try {
-    const pages = await findTopicPagesByQuery('Optik');
+    const { pages, missing } = await findTopicPagesByQuery('Optik');
     assert.ok(Array.isArray(pages), 'the call must resolve, not reject');
+    assert.deepEqual(missing, [{ part: 'collections', code: 'upstream_error' }], 'the failed leg is named');
     assert.ok(
       seen.some(u => u.includes('portal-1')),
       'the portal candidate must still be examined after the keyword leg failed',
@@ -107,12 +108,13 @@ test('findTopicPagesByQuery: still returns every candidate page', async () => {
   // Widening the fan-out must not change the result set.
   const probe = installConcurrencyProbe(candidatesHandler);
   try {
-    const pages = await findTopicPagesByQuery('Nachhaltigkeit');
+    const { pages, missing } = await findTopicPagesByQuery('Nachhaltigkeit');
     // Each candidate has a page config but no variant children in this mock, so
     // no ThemePageInfo is produced — the contract under test is that all 12 were
     // examined, which the concurrency probe above asserts. Here we only pin that
     // the call completes without dropping into an error path.
     assert.ok(Array.isArray(pages));
+    assert.equal(missing, undefined, 'every candidate was read');
   } finally {
     probe.restore();
   }

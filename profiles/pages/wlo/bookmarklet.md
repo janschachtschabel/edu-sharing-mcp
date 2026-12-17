@@ -34,7 +34,7 @@ javascript:(function(){var s=window.getSelection?String(window.getSelection()):'
 1. Auf einer beliebigen Seite ein Wort oder einen Satz markieren.
 2. Auf das Lesezeichen `WLO-Suche` klicken.
 3. Der Launcher öffnet sich in einem neuen Tab mit vorausgefülltem Suchbegriff –
-   Aktion und KI-Ziel wählen, dann „In KI öffnen" oder „API testen".
+   Aktion und KI-Ziel wählen, dann „In KI öffnen" oder „RAW-Ergebnis laden".
 
 Ohne Markierung öffnet das Lesezeichen den Launcher mit leerem Suchfeld.
 
@@ -73,7 +73,7 @@ javascript:(function(){var s=window.getSelection?String(window.getSelection()):'
 1. Select a word or sentence on any page.
 2. Click the `WLO Search` bookmark.
 3. The launcher opens in a new tab with the search term pre-filled — pick an
-   action and AI target, then "Open in AI" or "Test API".
+   action and AI target, then "Open in AI" or "Load raw result".
 
 With nothing selected, the bookmark opens the launcher with an empty search field.
 

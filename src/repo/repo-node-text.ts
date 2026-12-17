@@ -226,3 +226,33 @@ function decodeTruncated(buf: Buffer): string {
   const s = buf.toString('utf-8');
   return s.endsWith('�') ? s.slice(0, -1) : s;
 }
+
+/**
+ * What the property-content endpoint answered for one node and property: the
+ * status, and the body where the answer was 200.
+ *
+ * A 200 with an empty body is the endpoint's answer for "no text" — a text that
+ * was never written and one that was removed look the same — so `text` is the
+ * empty string there, not absent. Any other status carries no text and no
+ * verdict about the node beyond the status itself; the caller words it.
+ */
+export interface PropertyContentRead {
+  status: number;
+  text?: string;
+}
+
+/**
+ * GET /node/v1/nodes/-home-/{nodeId}/property/content?property=…
+ * Reads a content property (a text kept beside the node's metadata, absent
+ * from `…/metadata` and from search). Throws what `repoFetch` throws.
+ */
+export async function readPropertyContent(nodeId: string, property: string): Promise<PropertyContentRead> {
+  const url = `${BASE_URL}/node/v1/nodes/-home-/${encodeURIComponent(nodeId)}/property/content?${new URLSearchParams({ property })}`;
+  const res = await repoFetch(url, { headers: { Accept: 'text/plain' } });
+  if (!res.ok) {
+    // Drained so the connection is released; the body of a failure says nothing we use.
+    await res.arrayBuffer().catch(() => undefined);
+    return { status: res.status };
+  }
+  return { status: res.status, text: await res.text() };
+}
