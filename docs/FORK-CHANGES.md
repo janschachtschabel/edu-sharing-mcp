@@ -56,12 +56,14 @@ nur für Hostinger/GitHub gedacht.
     `PUBLIC_BASE_URL=https://mcp.srv2080721.hstgr.cloud` (WLO-Staging) und
     `https://mcp.srv1997791.hstgr.cloud` (edu-sharing 12.0). Beide melden diese Adresse in
     `/.well-known/oauth-protected-resource`.
-- **Nur-Lesen-Instanz:** Der Block für edu-sharing 12.0 sperrt die Schreib-Tools mit
-  Präfix-Mustern (`create_*,update_*,delete_*,…`) statt mit einzelnen Namen. Die Namensliste ließ nach dem
-  Update auf `fb77f3c` neun neue Schreib-Tools offen (`update_contents`, `attach_fulltext`,
-  `delete_own_content`, …). Bei eingeschalteter Anmeldung wären sie nutzbar gewesen. Geprüft gegen
-  die Tool-Liste: alle 22 Schreib-Tools gesperrt, kein Lese-Tool. Empfehlung für `core`: ein
-  eigener Schalter für eine Nur-Lesen-Instanz, damit das nicht an Namenskonventionen hängt.
+- **Nur-Lesen-Instanz (optional):** Der Block für edu-sharing 12.0 nennt als Option eine
+  `DISABLED_TOOLS`-Zeile mit Präfix-Mustern (`create_*,update_*,delete_*,…`) statt
+  einzelner Namen. Eine Namensliste veraltet mit jedem Update: Nach `fb77f3c` blieben neun neue
+  Schreib-Tools offen (`update_contents`, `attach_fulltext`, `delete_own_content`, …). Geprüft
+  gegen die Tool-Liste: alle 22 Schreib-Tools gesperrt, kein Lese-Tool. Auf den
+  Hostinger-Instanzen ist Schreiben für angemeldete Nutzer gewollt, deshalb dort ohne diese Zeile.
+  Empfehlung für `core`: ein eigener Schalter für Nur-Lesen-Instanzen, damit das nicht an
+  Namenskonventionen hängt.
 
 ## 3. Guard-Tests — `deploy-env-passthrough.test.ts`, `shared-rule-discipline.test.ts`
 
