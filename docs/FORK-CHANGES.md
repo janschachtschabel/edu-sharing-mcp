@@ -40,6 +40,28 @@ nur für Hostinger/GitHub gedacht.
 - **`PORT`/`BIND_ADDR`:** Texte an Abschnitt 1 angepasst, `HOST_PORT` entfernt.
 - **`AUTH_PRIVATE_KEY`:** Abschnitt 2 um `auto` und die tolerierten Formate ergänzt
   (siehe Abschnitt 4).
+- **Zwei Einträge für Anmeldung und Schreiben** stehen in beiden Hostinger-Blöcken (auskommentiert)
+  und werden in Abschnitt 2 erklärt:
+  ```
+  AUTH_PRIVATE_KEY=auto
+  PUBLIC_BASE_URL=https://<DOMAIN>
+  ```
+  - `AUTH_PRIVATE_KEY=auto` schaltet die persönliche Anmeldung (Zugangsblöcke, `/auth`) und
+    die OAuth-Oberfläche ein. Der Schlüssel wird beim ersten Start erzeugt (Abschnitt 4).
+  - `PUBLIC_BASE_URL` ist die öffentliche Adresse genau so, wie Clients sie eintragen, also
+    ohne Pfad. Die OAuth-Dokumente (`/.well-known/oauth-protected-resource`,
+    `/.well-known/oauth-authorization-server`) nennen diese Adresse. Ohne die Zeile würde
+    sie aus dem `Host`-Kopf der Anfrage abgeleitet, und den bestimmt der Aufrufer.
+  - Eingesetzt sind sie auf den beiden Hostinger-Instanzen mit
+    `PUBLIC_BASE_URL=https://mcp.srv2080721.hstgr.cloud` (WLO-Staging) und
+    `https://mcp.srv1997791.hstgr.cloud` (edu-sharing 12.0). Beide melden diese Adresse in
+    `/.well-known/oauth-protected-resource`.
+- **Nur-Lesen-Instanz:** Der Block für edu-sharing 12.0 sperrt die Schreib-Tools mit
+  Präfix-Mustern (`create_*,update_*,delete_*,…`) statt mit einzelnen Namen. Die Namensliste ließ nach dem
+  Update auf `fb77f3c` neun neue Schreib-Tools offen (`update_contents`, `attach_fulltext`,
+  `delete_own_content`, …). Bei eingeschalteter Anmeldung wären sie nutzbar gewesen. Geprüft gegen
+  die Tool-Liste: alle 22 Schreib-Tools gesperrt, kein Lese-Tool. Empfehlung für `core`: ein
+  eigener Schalter für eine Nur-Lesen-Instanz, damit das nicht an Namenskonventionen hängt.
 
 ## 3. Guard-Tests — `deploy-env-passthrough.test.ts`, `shared-rule-discipline.test.ts`
 
